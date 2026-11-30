@@ -1162,6 +1162,8 @@ final class OverlayWindowController {
     private var displayLink: CADisplayLink?
     private nonisolated(unsafe) var screenObserver: NSObjectProtocol?
     private nonisolated(unsafe) var spaceObserver: NSObjectProtocol?
+    private nonisolated(unsafe) var wakeObserver: NSObjectProtocol?
+    private var spaceMembershipTimer: Timer?
     private var lastFrameTimestamp: CFTimeInterval = 0
     private var isVisible = true
     private var isCaptureSuspended = false
@@ -1195,6 +1197,9 @@ final class OverlayWindowController {
         if let spaceObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver)
         }
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+        }
     }
 
     func start() {
@@ -1220,15 +1225,62 @@ final class OverlayWindowController {
                 queue: .main
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
+                    self?.ensureOverlaysOnAllSpaces()
                     self?.bringOverlaysToFront()
                     self?.onSpaceChanged?()
                 }
                 for delay in [0.35, 0.75] as [TimeInterval] {
                     DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                        self?.ensureOverlaysOnAllSpaces()
                         self?.bringOverlaysToFront()
                     }
                 }
             }
+        }
+        if wakeObserver == nil {
+            wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.screensDidWakeNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.ensureOverlaysOnAllSpaces()
+                }
+            }
+        }
+        if spaceMembershipTimer == nil {
+            // Spaces restored by Dock after login (or recreated after sleep / display reconfiguration) can
+            // come up without our sticky overlay panels, leaving those desktops with no pointer at all.
+            let timer = Timer(timeInterval: 5.0, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.ensureOverlaysOnAllSpaces()
+                }
+            }
+            timer.tolerance = 1.0
+            RunLoop.main.add(timer, forMode: .common)
+            spaceMembershipTimer = timer
+        }
+    }
+
+    /// Recreates the overlay panels when WindowServer no longer shows them on every Space.
+    ///
+    /// `.canJoinAllSpaces` membership is resolved against the Spaces that exist when the panel is ordered in.
+    /// When ApplePointer launches at login before Dock has restored all desktops, the panels stay pinned to the
+    /// first desktop only, so the pointer silently disappears on the other desktops. Fresh panels join every
+    /// existing Space, so rebuilding is the reliable repair.
+    func ensureOverlaysOnAllSpaces() {
+        guard !overlays.isEmpty, !isCaptureSuspended else { return }
+        let missingOnActiveSpace = overlays.contains { !$0.panel.isOnActiveSpace }
+        let missingOnOtherSpaces = !missingOnActiveSpace
+            && SpaceMembershipProbe.hasMissingSpaces(windowNumbers: overlays.map(\.panel.windowNumber))
+        guard missingOnActiveSpace || missingOnOtherSpaces else { return }
+        let wasPaused = isDisplayLinkPaused
+        rebuildScreens()
+        if isElevatedAboveCaptureOverlays {
+            bringOverlaysToFront()
+        }
+        if wasPaused && !isVisible {
+            setDisplayLinkPaused(true)
         }
     }
 
@@ -1306,6 +1358,12 @@ final class OverlayWindowController {
             NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver)
             self.spaceObserver = nil
         }
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+            self.wakeObserver = nil
+        }
+        spaceMembershipTimer?.invalidate()
+        spaceMembershipTimer = nil
         for overlay in overlays {
             overlay.panel.orderOut(nil)
             overlay.panel.close()
@@ -1441,5 +1499,72 @@ final class OverlayWindowController {
             options: [.drawsBeforeStartLocation]
         )
         return rgbaCtx.makeImage()
+    }
+}
+
+/// Read-only WindowServer query that reports whether sticky overlay windows are missing from any user Space
+/// (regular desktops and fullscreen app Spaces). Falls back to "nothing missing" if SkyLight symbols are absent.
+private enum SpaceMembershipProbe {
+    private typealias MainConnectionFn = @convention(c) () -> Int32
+    private typealias CopyManagedDisplaySpacesFn = @convention(c) (Int32) -> Unmanaged<CFArray>?
+    private typealias CopySpacesForWindowsFn = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
+
+    private struct Bindings: @unchecked Sendable {
+        let mainConnection: MainConnectionFn
+        let copyManagedDisplaySpaces: CopyManagedDisplaySpacesFn
+        let copySpacesForWindows: CopySpacesForWindowsFn
+    }
+
+    private static let bindings: Bindings? = {
+        guard let handle = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY),
+              let main = dlsym(handle, "SLSMainConnectionID"),
+              let managed = dlsym(handle, "SLSCopyManagedDisplaySpaces"),
+              let spaces = dlsym(handle, "SLSCopySpacesForWindows") else {
+            return nil
+        }
+        return Bindings(
+            mainConnection: unsafeBitCast(main, to: MainConnectionFn.self),
+            copyManagedDisplaySpaces: unsafeBitCast(managed, to: CopyManagedDisplaySpacesFn.self),
+            copySpacesForWindows: unsafeBitCast(spaces, to: CopySpacesForWindowsFn.self)
+        )
+    }()
+
+    /// Space types: 0 = user desktop, 4 = fullscreen app Space.
+    private static let userSpaceTypes: Set<Int> = [0, 4]
+    /// kCGSAllSpacesMask (current | other | user Spaces).
+    private static let allSpacesMask: Int32 = 0x7
+
+    static func hasMissingSpaces(windowNumbers: [Int]) -> Bool {
+        guard let bindings, !windowNumbers.isEmpty else { return false }
+        let cid = bindings.mainConnection()
+        guard cid != 0,
+              let displays = bindings.copyManagedDisplaySpaces(cid)?.takeRetainedValue() as? [[String: Any]] else {
+            return false
+        }
+        // With "Displays have separate Spaces", each display owns its own Space list, and a panel only ever
+        // joins the Spaces of the display it sits on. Require every user Space of the display group the
+        // window currently belongs to.
+        var spaceGroups: [Set<Int>] = []
+        for display in displays {
+            var group = Set<Int>()
+            for space in (display["Spaces"] as? [[String: Any]]) ?? [] {
+                guard let type = space["type"] as? Int, userSpaceTypes.contains(type),
+                      let id = space["ManagedSpaceID"] as? Int else { continue }
+                group.insert(id)
+            }
+            if !group.isEmpty {
+                spaceGroups.append(group)
+            }
+        }
+        guard !spaceGroups.isEmpty else { return false }
+        for windowNumber in windowNumbers where windowNumber > 0 {
+            guard let raw = bindings.copySpacesForWindows(cid, allSpacesMask, [windowNumber] as CFArray)?
+                .takeRetainedValue() as? [Int] else { continue }
+            let member = Set(raw)
+            for group in spaceGroups where !group.isDisjoint(with: member) && !group.isSubset(of: member) {
+                return true
+            }
+        }
+        return false
     }
 }
