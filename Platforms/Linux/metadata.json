@@ -1,0 +1,8 @@
+{
+  "uuid": "applepointer@nikolenko.com",
+  "name": "ApplePointer",
+  "description": "Magnetic pointer for GNOME Shell.",
+  "shell-version": ["50"],
+  "settings-schema": "com.nikolenko.applepointer",
+  "url": "https://github.com/SergeiNikolenko/ApplePointer"
+}
