@@ -44,7 +44,7 @@ internal sealed class Motion
 
     public void Reset() => last = double.NaN;
 
-    public (bool Moved, bool Fast, bool Jump) Sample(double now, Point point, float dpi, Settings settings)
+    public (bool Moved, bool Fast, bool Jump, double Distance) Sample(double now, Point point, float dpi, Settings settings)
     {
         var dx = (point.X - (double)raw.X) / dpi;
         var dy = (point.Y - (double)raw.Y) / dpi;
@@ -76,7 +76,7 @@ internal sealed class Motion
         }
         last = now;
         raw = point;
-        return (jump || distance > 0, settings.Inertia && speed > 1000, jump);
+        return (jump || distance > 0, settings.Inertia && speed > 1000, jump, distance);
     }
 
     public Frame Render(Target? target, Glyph glyph, bool pressed, bool hidden, bool dark, bool reduced,

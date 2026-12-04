@@ -265,7 +265,7 @@ export default class ApplePointerExtension extends Extension {
         const pressed = Boolean(mods & buttons);
         if (input.moved || pressed)
             this.lastMove = now;
-        if (input.moved && this.lastMove - this.lastTyping > 0.12)
+        if (pressed || input.moved && (input.distance >= 8 || now - this.lastTyping > 0.12))
             this.lastTyping = -Infinity;
         if (input.jump)
             this.accessibility.invalidate();

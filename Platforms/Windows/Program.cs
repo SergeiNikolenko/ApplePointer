@@ -207,7 +207,7 @@ internal sealed class PointerApplication : ApplicationContext
             accessibility.Invalidate();
         if (sample.Moved || pressed || scrolling)
             lastMove = now;
-        if (pressed || sample.Moved && now - input.Typing > 0.12)
+        if (pressed || sample.Moved && (sample.Distance >= 8 || now - input.Typing > 0.12))
             input.Typing = double.NegativeInfinity;
 
         if (!desktop.TryGlyph(native.Cursor, out var glyph) ||

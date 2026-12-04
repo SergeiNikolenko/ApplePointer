@@ -79,7 +79,7 @@ export class Motion {
         this.rawX = x;
         this.rawY = y;
         this.time = now;
-        return {moved: jump || distance > 0, fast: inertia && this.speed > 1000, jump};
+        return {moved: jump || distance > 0, fast: inertia && this.speed > 1000, jump, distance};
     }
 
     frame({target, pressed, hidden, size, style, dark, reduced}) {
