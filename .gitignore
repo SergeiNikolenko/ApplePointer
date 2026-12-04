@@ -5,3 +5,5 @@ build/
 *.dmg
 *.zip
 *.sha256
+Platforms/Windows/bin/
+Platforms/Windows/obj/

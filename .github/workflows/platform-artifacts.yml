@@ -1,0 +1,43 @@
+name: Platform artifacts
+
+on:
+  workflow_call:
+
+jobs:
+  linux:
+    name: GNOME Shell extension
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check extension modules
+        run: |
+          for source in Platforms/Linux/*.js; do
+            node --input-type=module --check < "$source"
+          done
+      - name: Package GNOME Shell extension
+        run: ./scripts/package-linux.sh build/release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: applepointer-linux
+          path: build/release/*
+          if-no-files-found: error
+
+  windows:
+    name: Windows x64 app
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Package Windows app
+        shell: pwsh
+        run: ./scripts/package-windows.ps1
+      - name: Test installed Windows app
+        shell: pwsh
+        run: ./scripts/test-windows-package.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: applepointer-windows
+          path: build/release/*
+          if-no-files-found: error
