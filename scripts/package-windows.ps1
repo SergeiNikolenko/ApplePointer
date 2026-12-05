@@ -28,5 +28,5 @@ $portable = Join-Path $release "ApplePointer-$version-windows-x64.zip"
 Compress-Archive -Path "$stage/*" -DestinationPath $portable -Force
 foreach ($path in @($portable, (Join-Path $release "ApplePointer-$version-windows-x64-setup.exe"))) {
     $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash.ToLowerInvariant()
-    "$hash  $([System.IO.Path]::GetFileName($path))" | Set-Content -LiteralPath "$path.sha256" -Encoding ascii
+    [System.IO.File]::WriteAllText("$path.sha256", "$hash  $([System.IO.Path]::GetFileName($path))`n")
 }
