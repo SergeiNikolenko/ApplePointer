@@ -86,6 +86,10 @@ jobs:
         run: |
           cd assets
           for checksum in *.sha256; do
+            if grep -q $'\r' "$checksum"; then
+              echo "::error::${checksum} has CRLF line endings"
+              exit 1
+            fi
             sha256sum --check "$checksum"
           done
           gh release create "$RELEASE_TAG" ApplePointer-* \
