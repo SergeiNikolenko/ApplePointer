@@ -32,8 +32,12 @@ Source: "{#PackageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 [Icons]
 Name: "{group}\ApplePointer"; Filename: "{app}\ApplePointer.exe"
 
+[Tasks]
+Name: "autostart"; Description: "Start ApplePointer when signing in to Windows"; GroupDescription: "Additional options:"
+
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "ApplePointer"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "ApplePointer"; ValueData: """{app}\ApplePointer.exe"""; Tasks: autostart; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "ApplePointer"; Tasks: not autostart; Flags: uninsdeletevalue
 
 [Run]
 Filename: "{app}\ApplePointer.exe"; Description: "Launch ApplePointer"; Flags: nowait postinstall skipifsilent

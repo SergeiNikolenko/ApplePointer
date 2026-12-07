@@ -63,6 +63,12 @@ export default class ApplePointerExtension extends Extension {
         this.accessibility.close();
         this.painter.actor.destroy();
         this.indicator.destroy();
+        this.settings = null;
+        this.accessibility = null;
+        this.motion = null;
+        this.indicator = null;
+        this.enabledItem = null;
+        this.windowTracker = null;
         this.painter = null;
         this.interfaceSettings = null;
         this.cursor = null;

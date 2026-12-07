@@ -54,6 +54,9 @@ export class Painter {
         this.actor.set_position(left, top);
         this.actor.set_size(width, height);
         if (state.alpha > 0.012) {
+            const parent = this.actor.get_parent();
+            if (parent && parent.get_last_child() !== this.actor)
+                parent.set_child_above_sibling(this.actor, null);
             this.actor.show();
             this.actor.queue_repaint();
         } else {
