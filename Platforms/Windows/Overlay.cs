@@ -12,9 +12,11 @@ internal sealed class Overlay : NativeWindow, IDisposable
     private readonly nint dc;
     private Bitmap? bitmap;
     private nint dib, original;
+    private nint lastAbove;
     private bool visible;
 
     public Rectangle Bounds { get; private set; }
+    public Rectangle InkBounds { get; private set; }
 
     public Overlay()
     {
@@ -33,7 +35,9 @@ internal sealed class Overlay : NativeWindow, IDisposable
         if (visible)
             Native.ShowWindow(Handle, 0);
         visible = false;
+        lastAbove = 0;
         Bounds = Rectangle.Empty;
+        InkBounds = Rectangle.Empty;
     }
 
     public bool Draw(Frame frame, Point raw, Rectangle monitor, Settings settings, float dpi)
@@ -66,9 +70,65 @@ internal sealed class Overlay : NativeWindow, IDisposable
             return false;
         if (!visible)
             Native.ShowWindow(Handle, 4);
+        var above = VisibleWindowAbove(Handle);
+        if (!visible || (above != 0 && above != lastAbove))
+        {
+            Native.SetWindowPos(Handle, -1, 0, 0, 0, 0, Native.TopMostNoActivate);
+            Native.SetWindowPos(Handle, 0, 0, 0, 0, 0, Native.TopMostNoActivate);
+            lastAbove = VisibleWindowAbove(Handle);
+        }
         visible = true;
         Bounds = new Rectangle(origin, size);
+        InkBounds = ComputeInkBounds(frame, monitor, dpi);
         return true;
+    }
+
+    private static nint VisibleWindowAbove(nint handle)
+    {
+        var current = Native.GetWindow(handle, Native.GwHwndPrev);
+        for (var step = 0; current != 0 && step < 64; step++)
+        {
+            if (Native.IsWindowVisible(current))
+                return current;
+            current = Native.GetWindow(current, Native.GwHwndPrev);
+        }
+        return 0;
+    }
+
+    private static Rectangle ComputeInkBounds(Frame frame, Rectangle monitor, float dpi)
+    {
+        var hasShape = frame.Dot || frame.Morph >= 0.015f;
+        var left = hasShape ? frame.X - frame.Width / 2 : frame.X;
+        var right = hasShape ? frame.X + frame.Width / 2 : frame.X;
+        var top = hasShape ? frame.Y - frame.Height / 2 : frame.Y;
+        var bottom = hasShape ? frame.Y + frame.Height / 2 : frame.Y;
+        if (!frame.Dot && frame.Morph < 0.985f)
+        {
+            var anchored = frame.Glyph is Glyph.Arrow or Glyph.Hand;
+            if (anchored)
+            {
+                var flipX = frame.X + 16 * frame.Scale >= monitor.Right;
+                var flipY = frame.Y + 20 * frame.Scale >= monitor.Bottom;
+                var minX = (frame.Glyph == Glyph.Hand ? -3f : 0f) * frame.Scale;
+                var maxX = 16f * frame.Scale;
+                var maxY = 20f * frame.Scale;
+                left = Math.Min(left, frame.X + (flipX ? -maxX : minX));
+                right = Math.Max(right, frame.X + (flipX ? -minX : maxX));
+                top = Math.Min(top, frame.Y + (flipY ? -maxY : 0));
+                bottom = Math.Max(bottom, frame.Y + (flipY ? 0 : maxY));
+            }
+            else
+            {
+                var extent = 12f * frame.Scale;
+                left = Math.Min(left, frame.X - extent);
+                right = Math.Max(right, frame.X + extent);
+                top = Math.Min(top, frame.Y - extent);
+                bottom = Math.Max(bottom, frame.Y + extent);
+            }
+        }
+        var stroke = (int)Math.Ceiling(2 * dpi);
+        return Rectangle.FromLTRB((int)Math.Floor(left) - stroke, (int)Math.Floor(top) - stroke,
+            (int)Math.Ceiling(right) + stroke, (int)Math.Ceiling(bottom) + stroke);
     }
 
     private bool EnsureBitmap(Size size)

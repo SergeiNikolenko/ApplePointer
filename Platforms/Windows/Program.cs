@@ -219,6 +219,7 @@ internal sealed class PointerApplication : ApplicationContext
         }
         rendering = true;
         var target = !pressed && !sample.Fast && !scrolling && hovered is not null &&
+            hovered.Process != Environment.ProcessId &&
             ((settings.Magnetism && glyph is Glyph.Arrow or Glyph.Hand) || glyph == Glyph.Beam)
             ? accessibility.At(point, hovered.Handle, control, hovered.Process, dpi, glyph == Glyph.Beam, hovered.Taskbar, now)
             : null;
@@ -228,7 +229,7 @@ internal sealed class PointerApplication : ApplicationContext
         previousTarget = target;
 
         if (now - lastSample >= 0.12)
-            SampleLuma(point, now);
+            SampleLuma(point, dpi, now);
         var hidden = !pressed && (settings.Autohide && now - lastMove >= Math.Clamp(settings.IdleSeconds, 1, 15) ||
             settings.HideWhileTyping && now - input.Typing >= 0.06 && !double.IsNegativeInfinity(input.Typing));
         var state = motion.Render(target, glyph, pressed, hidden, dark, !SystemInformation.IsMenuAnimationEnabled, dpi, settings);
@@ -243,14 +244,25 @@ internal sealed class PointerApplication : ApplicationContext
         timer.Interval = state.Alpha <= 0.012f ? 50 : 16;
     }
 
-    private void SampleLuma(Point point, double now)
+    private void SampleLuma(Point point, float dpi, double now)
     {
         lastSample = now;
-        var offsets = new (int X, int Y)[] { (10, -10), (-10, -10), (-10, 10), (42, 0), (0, 42), (70, 0), (-70, 0), (0, -70), (0, 70) };
-        foreach (var offset in offsets)
+        var step = Math.Max(10, (int)Math.Round(10 * dpi));
+        var margin = Math.Max(3, (int)Math.Round(3 * dpi));
+        var ink = overlay.InkBounds;
+        var probes = new Point[]
         {
-            var probe = new Point(point.X + offset.X, point.Y + offset.Y);
-            if (!desktop.Monitor.Contains(probe) || overlay.Bounds.Contains(probe))
+            new(point.X - step, point.Y - step),
+            new(point.X + step, point.Y - step),
+            new(point.X - step, point.Y + step),
+            new(ink.Left - margin, point.Y),
+            new(ink.Right + margin, point.Y),
+            new(point.X, ink.Top - margin),
+            new(point.X, ink.Bottom + margin),
+        };
+        foreach (var probe in probes)
+        {
+            if (!desktop.Monitor.Contains(probe) || (!ink.IsEmpty && ink.Contains(probe)))
                 continue;
             var dc = Native.GetDC(0);
             if (dc == 0)

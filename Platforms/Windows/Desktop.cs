@@ -128,6 +128,6 @@ internal sealed class Desktop
     }
 
     public bool FullScreen(DesktopWindow? window) => window is { ShellSurface: false } &&
-        Math.Abs(window.Bounds.Left - Monitor.Left) <= 2 && Math.Abs(window.Bounds.Top - Monitor.Top) <= 2 &&
-        Math.Abs(window.Bounds.Right - Monitor.Right) <= 2 && Math.Abs(window.Bounds.Bottom - Monitor.Bottom) <= 2;
+        window.Bounds.Left <= Monitor.Left && window.Bounds.Top <= Monitor.Top &&
+        window.Bounds.Right >= Monitor.Right && window.Bounds.Bottom >= Monitor.Bottom;
 }

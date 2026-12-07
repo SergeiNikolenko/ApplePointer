@@ -21,6 +21,8 @@ internal static class Native
     internal const int KeyboardLowLevel = 13;
     internal const int Wheel = 0x020A;
     internal const int MouseLowLevel = 14;
+    internal const uint GwHwndPrev = 3;
+    internal const uint TopMostNoActivate = 0x0013;
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct CursorInfo
@@ -93,6 +95,9 @@ internal static class Native
     [DllImport("user32.dll")] internal static extern bool UpdateLayeredWindow(nint window, nint destinationDc, ref Point destination,
         ref Size size, nint sourceDc, ref Point source, uint colorKey, ref Blend blend, uint flags);
     [DllImport("user32.dll")] internal static extern bool ShowWindow(nint window, int command);
+    [DllImport("user32.dll")] internal static extern bool IsWindowVisible(nint window);
+    [DllImport("user32.dll")] internal static extern nint GetWindow(nint window, uint command);
+    [DllImport("user32.dll")] internal static extern bool SetWindowPos(nint window, nint insertAfter, int x, int y, int cx, int cy, uint flags);
     [DllImport("user32.dll")] internal static extern bool SetWindowDisplayAffinity(nint window, uint affinity);
     [DllImport("user32.dll")] internal static extern bool RegisterHotKey(nint window, int id, uint modifiers, uint key);
     [DllImport("user32.dll")] internal static extern bool UnregisterHotKey(nint window, int id);

@@ -24,6 +24,7 @@ public static class ApplePointerTestDesktop
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindow(string c, string title);
     public static IntPtr Find(string title) => FindWindow(null, title);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr window, uint command);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rectangle result);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
@@ -50,6 +51,8 @@ $installer = Join-Path $release "ApplePointer-$version-windows-x64-setup.exe"
 $installed = Join-Path $env:RUNNER_TEMP "ApplePointer Package"
 $install = Start-Process -FilePath $installer -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$installed`"" -Wait -PassThru
 if ($install.ExitCode -ne 0) { throw "Installer failed with $($install.ExitCode)" }
+$runEntry = (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "ApplePointer" -ErrorAction SilentlyContinue).ApplePointer
+if ($runEntry -ne "`"$(Join-Path $installed 'ApplePointer.exe')`"") { throw "Unexpected Run entry: $runEntry" }
 
 $form = [System.Windows.Forms.Form]::new()
 $form.Text = "ApplePointer acceptance fixture"
@@ -89,6 +92,28 @@ try {
         $script:overlay = [ApplePointerTestDesktop]::Find("ApplePointer Overlay")
         [ApplePointerTestDesktop]::IsWindowVisible($script:overlay)
     } 30
+
+    $popup = [System.Windows.Forms.Form]::new()
+    $popup.Text = "Topmost popup fixture"
+    $popup.ClientSize = [System.Drawing.Size]::new(160, 80)
+    $popup.StartPosition = "Manual"
+    $popup.Location = [System.Drawing.Point]::new(10, 10)
+    $popup.TopMost = $true
+    $popup.Show()
+    try {
+        Wait-For "Windows overlay stays above new topmost popup" {
+            $cursor = [ApplePointerTestDesktop]::GetWindow($script:overlay, 3)
+            $steps = 0
+            while ($cursor -ne [IntPtr]::Zero -and $steps -lt 64) {
+                if ($cursor -eq $popup.Handle) { return $false }
+                $cursor = [ApplePointerTestDesktop]::GetWindow($cursor, 3)
+                $steps++
+            }
+            return $true
+        } 10
+    } finally {
+        $popup.Dispose()
+    }
 
     $point = $button.PointToScreen([System.Drawing.Point]::new(60, 20))
     [ApplePointerTestDesktop]::SetCursorPos($point.X, $point.Y) | Out-Null
@@ -147,6 +172,9 @@ try {
     if (Test-Path $uninstall) {
         $result = Start-Process -FilePath $uninstall -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait -PassThru
         if ($result.ExitCode -ne 0) { throw "Uninstaller failed with $($result.ExitCode)" }
+        if (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "ApplePointer" -ErrorAction SilentlyContinue) {
+            throw "Uninstaller left Run entry behind"
+        }
         Write-Host "Windows package uninstalls"
     }
 }

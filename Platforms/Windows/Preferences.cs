@@ -94,13 +94,15 @@ internal sealed class Preferences : Form
         Section("Apps");
         Toggle("Launch at login", Settings.StartsAtLogin(), Settings.StartAtLogin);
         var exclusions = new TextBox { Text = settings.ExcludedApps, Width = 148 };
-        exclusions.Validated += (_, _) =>
+        void CommitExclusions()
         {
             if (exclusions.Text == settings.ExcludedApps)
                 return;
             settings.ExcludedApps = exclusions.Text;
             save();
-        };
+        }
+        exclusions.Validated += (_, _) => CommitExclusions();
+        FormClosing += (_, _) => CommitExclusions();
         Add("Excluded apps (comma-separated)", exclusions);
     }
 }
