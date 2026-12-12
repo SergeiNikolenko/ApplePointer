@@ -79,6 +79,7 @@ final class PointerController: ObservableObject {
     private var lockedDragResizeKind: ResizeCursorKind = .none
     private var cachedScreenQuartzRects: [CGRect] = []
     private var lastFrameWasOverDock: Bool = false
+    private var lastDockProbeUptime: TimeInterval = -.infinity
     private nonisolated(unsafe) var lastHitTargetIsDock: Bool = false
     private nonisolated(unsafe) var lastHitTargetIsNotificationCenter: Bool = false
     private var lastFrameWasExcludedOrNative: Bool = false
@@ -315,7 +316,7 @@ final class PointerController: ObservableObject {
             let uptime = ProcessInfo.processInfo.systemUptime
             self.engineLock.lock()
             self.engine.updateHitTarget(target, at: uptime)
-            self.lastHitTargetIsDock = target?.id.hasPrefix("dock-") ?? false
+            self.lastHitTargetIsDock = target?.isDockItem ?? false
             self.lastHitTargetIsNotificationCenter = target?.id.hasPrefix("nc-") ?? false
             self.engineLock.unlock()
             DispatchQueue.main.async { [weak self] in
@@ -422,6 +423,7 @@ final class PointerController: ObservableObject {
             self.engine.updateSpecialCursor(specialCursorKind)
             self.engine.updateSystemIBeam(iBeamActive)
             let snappedToDock = self.lastHitTargetIsDock
+            let sinceInteraction = uptime - self.engine.lastInteractionTimestamp
             let snappedToNotification = self.lastHitTargetIsNotificationCenter
             self.engineLock.unlock()
 
@@ -435,6 +437,11 @@ final class PointerController: ObservableObject {
                     self.engine.updateHitTarget(nil)
                     self.engineLock.unlock()
                 } else if iBeamChanged || (!(self.eventTapManager?.isRunning ?? false) && moved && (magnetism || iBeamActive)) {
+                    self.hitTester.probe(at: livePos)
+                } else if magnetism, snappedToDock, effectiveOverDock, !self.isScreenshotCaptureActive,
+                          sinceInteraction > 0.025, sinceInteraction < 0.35,
+                          uptime - self.lastDockProbeUptime >= 1.0 / 30 {
+                    self.lastDockProbeUptime = uptime
                     self.hitTester.probe(at: livePos)
                 }
             }
@@ -576,7 +583,16 @@ final class PointerController: ObservableObject {
                 let magnetism = self.engine.configuration.magnetismEnabled
                 self.engine.updatePointerPosition(point, timestamp: uptime)
                 self.engine.setPressed(pressed, timestamp: uptime)
+                let snappedToDock = self.lastHitTargetIsDock
                 self.engineLock.unlock()
+
+                if enabled, !self.lastFrameWasExcludedOrNative, !self.isScreenshotCaptureActive,
+                   !self.pausedForPermissionSetup, self.overlayController.hasActiveOverlay,
+                   self.isPointInDockEdgeBand(point) || (snappedToDock && self.lastFrameWasOverDock) {
+                    self.lastOverDockUptime = uptime
+                    self.cursorHider.ensureHiddenOnFrame(at: uptime, isOverDock: true)
+                    self.keepAwake(for: 0.25)
+                }
 
                 let ownRects = self.syncOwnWindowRects()
                 let overOwnWindow = ownRects.contains { $0.contains(point) }

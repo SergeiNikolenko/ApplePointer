@@ -387,7 +387,7 @@ final class AccessibilityHitTester: @unchecked Sendable {
             // skip expensive cross-process AX IPC until either leaving the region or 250 ms elapses.
             if sameBeam,
                !prevIsDynamic3D,
-               let prevTarget,
+               let prevTarget, !prevTarget.isDockItem,
                (now - prevTime) < 0.25,
                distFromLast < 6.0,
                prevTarget.regionRect.insetBy(dx: 1.0, dy: 1.0).contains(point) {
@@ -395,7 +395,7 @@ final class AccessibilityHitTester: @unchecked Sendable {
             }
 
             // Coalesce high-frequency (120–240 Hz) mouse moves to <= 30 Hz AX IPC unless cursor jumped or I-beam changed.
-            let minInterval: CFTimeInterval = prevIsDynamic3D ? 0.016 : 0.032
+            let minInterval: CFTimeInterval = (prevIsDynamic3D || prevTarget?.isDockItem == true) ? 0.016 : 0.032
             let elapsed = now - prevTime
             if sameBeam && elapsed < minInterval && distFromLast < 18.0 {
                 Thread.sleep(forTimeInterval: minInterval - elapsed)
@@ -1163,36 +1163,7 @@ final class AccessibilityHitTester: @unchecked Sendable {
             if subrole == "AXSeparatorDockItem" {
                 return nil
             }
-            let tileSize = min(rect.width, rect.height)
-            // macOS app icons sit on Apple's 824/1024 (~80.5%) squircle grid inside the AXDockItem slot.
-            // On macOS 26/27 floating glass Dock, the visible icon is centered directly at (rect.midX, rect.midY).
-            let visibleSide = tileSize * 0.81
-            let centerX = rect.midX
-            let centerY = rect.midY
-            let iconSquare = CGRect(
-                x: centerX - visibleSide * 0.5,
-                y: centerY - visibleSide * 0.5,
-                width: visibleSide,
-                height: visibleSide
-            )
-            return HitTarget(
-                id: "dock-\(subrole)-\(Int(rect.minX))-\(Int(rect.minY))",
-                rect: iconSquare,
-                regionRect: rect,
-                cornerRadius: visibleSide * 0.225,
-                kind: .lift,
-                slipX: ApplePointerConstants.Effect.liftSlipX,
-                slipY: ApplePointerConstants.Effect.liftSlipY,
-                maxSlipPoints: ApplePointerConstants.Effect.liftMaxSlipPoints,
-                overrideSlipPoints: CGPoint(
-                    x: 3.5,
-                    y: 3.5
-                ),
-                scaleUpPoints: 2.0,
-                horizontalPadding: 0.0,
-                verticalPadding: 0.0,
-                overlayEffectStyle: .prominent
-            )
+            return ElementGeometryResolver.dockTarget(slot: rect, subrole: subrole)
         }
 
         // 3. Window traffic lights
@@ -1263,11 +1234,13 @@ final class AccessibilityHitTester: @unchecked Sendable {
             let isSelectableIcon = isInsideDesktop || (role == "AXLayoutItem" && isAttributeSettable(elem, kAXSelectedAttribute))
             if hasIconAction || (isSelectableIcon && hasAccessibilityLabel(elem)) {
                 let minDim = min(rect.width, rect.height)
+                let imageRadius = !isInsideDesktop && role == "AXImage"
+                    ? resolvedDomCornerRadius(for: elem, visualRect: rect, parent: directParent) : nil
                 return HitTarget(
                     id: "desktopicon-\(Int(rect.minX))-\(Int(rect.minY))-\(Int(rect.width))x\(Int(rect.height))",
                     rect: rect,
                     regionRect: rect,
-                    cornerRadius: isInsideDesktop ? minDim * 0.2237 : min(minDim * 0.22, 14.0),
+                    cornerRadius: isInsideDesktop ? minDim * 0.2237 : (imageRadius ?? min(minDim * 0.22, 14.0)),
                     kind: (isInsideDesktop || max(rect.width, rect.height) <= 116.0) ? .lift : .highlight,
                     slipX: ApplePointerConstants.Effect.liftSlipX,
                     slipY: ApplePointerConstants.Effect.liftSlipY,
@@ -1353,7 +1326,7 @@ final class AccessibilityHitTester: @unchecked Sendable {
             ) else {
                 return nil
             }
-            let hPad: CGFloat = rect.height <= 24.0 ? 5.0 : 0.0
+            let hPad: CGFloat = rect.height <= 24.0 ? (abs(rect.width - rect.height) <= 2 ? 2.5 : 5.0) : 0.0
             let vPad: CGFloat = rect.height <= 24.0 ? 2.5 : 0.0
             let tightMaxSlip = min(6.0, max(2.5, min(rect.width, rect.height) * 0.22))
             let linkDomRadius = Self.resolvedDomCornerRadius(for: elem, visualRect: rect, parent: directParent)
@@ -1746,6 +1719,21 @@ final class AccessibilityHitTester: @unchecked Sendable {
             if let tokenRadius = ElementGeometryResolver.domCornerRadius(classes: [], minDim: minDim, ancestorTokenClasses: parentClasses) {
                 return tokenRadius
             }
+        }
+        guard minDim >= 18, max(visualRect.width, visualRect.height) <= 96,
+              abs(visualRect.width - visualRect.height) <= 2,
+              let role = stringAttribute(elem, kAXRoleAttribute),
+              ["AXImage", "AXButton", "AXLink"].contains(role) else { return nil }
+        let label = primaryAccessibilityLabel(elem) ?? ""
+        let identifier = stringAttribute(elem, kAXIdentifierAttribute) ?? ""
+        if let radius = ElementGeometryResolver.avatarRadius(
+            size: visualRect.size, label: label, identifiers: ownClasses + [identifier]
+        ) { return radius }
+        if role == "AXImage", let parentElem, let frame = frameAttribute(parentElem),
+           abs(frame.width - visualRect.width) <= 12, abs(frame.height - visualRect.height) <= 12 {
+            return ElementGeometryResolver.avatarRadius(
+                size: visualRect.size, label: primaryAccessibilityLabel(parentElem) ?? "", identifiers: parentClasses
+            )
         }
         return nil
     }

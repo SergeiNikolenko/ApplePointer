@@ -380,6 +380,8 @@ public struct OrganicContour: Equatable, Sendable {
 }
 
 public struct HitTarget: Equatable, Sendable {
+    public var isDockItem: Bool { id.hasPrefix("dock-") }
+
     public let id: String
     public let rect: CGRect
     public let regionRect: CGRect

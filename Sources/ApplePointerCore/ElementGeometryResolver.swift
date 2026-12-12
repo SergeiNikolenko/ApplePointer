@@ -99,6 +99,31 @@ public enum ElementGeometryResolver {
         return nil
     }
 
+    public static func avatarRadius(size: CGSize, label: String, identifiers: [String]) -> CGFloat? {
+        let side = min(size.width, size.height)
+        guard side >= 18, max(size.width, size.height) <= 96,
+              abs(size.width - size.height) <= 2 else { return nil }
+        let text = label.lowercased()
+        let hints = ["google account", "аккаунт google", "учетная запись google", "учётная запись google",
+                     "profile picture", "profile photo", "фото профиля", "изображение профиля", "аватар", "avatar"]
+        let matches = hints.contains { text.contains($0) } || identifiers.contains { identifier in
+            let name = identifier.lowercased()
+            return name.contains("avatar") || name.contains("profile-photo") || name.contains("profile-picture")
+        }
+        return matches ? side / 2 : nil
+    }
+
+    public static func dockTarget(slot: CGRect, subrole: String) -> HitTarget {
+        let side = min(slot.width, slot.height) * 0.81
+        let icon = CGRect(x: slot.midX - side / 2, y: slot.midY - side / 2, width: side, height: side)
+        return HitTarget(
+            id: "dock-\(subrole)-\(Int(slot.minX))-\(Int(slot.minY))",
+            rect: icon, regionRect: slot, cornerRadius: side * 0.225,
+            kind: .lift, slipX: 0, slipY: 0, maxSlipPoints: 0, scaleUpPoints: 0,
+            horizontalPadding: 0, verticalPadding: 0, overlayEffectStyle: .standard
+        )
+    }
+
     /// Resolves the most faithful visual corner radius for a control when no explicit CSS class exists,
     /// matching native macOS 26/27 & iPadOS control geometry instead of forcing all controls <= 44pt into pills.
     public static func resolveCornerRadius(
