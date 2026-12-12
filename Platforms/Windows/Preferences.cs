@@ -72,15 +72,11 @@ internal sealed class Preferences : Form
 
         Section("Pointer");
         Toggle("ApplePointer", settings.Enabled, on => settings.Enabled = on);
-        Choice("Style", settings.Dot, "Arrow", "Dot", on => settings.Dot = on);
         Choice("Material", !settings.Glass, "Glass", "Classic", on => settings.Glass = !on);
         Number("Arrow size", settings.ArrowSize, 1, 2, scale => settings.ArrowSize = scale);
-        Number("Dot size", settings.DotSize, 0.5m, 2, scale => settings.DotSize = scale);
-        Number("Dot opacity", settings.DotOpacity, 0.5m, 1.5m, value => settings.DotOpacity = value);
         Number("Highlight contrast", settings.Contrast, 0.5m, 2, contrast => settings.Contrast = contrast);
         Toggle("Specular highlight", settings.Specular, on => settings.Specular = on);
         Toggle("Increase contrast", settings.HighContrast, on => settings.HighContrast = on);
-        Toggle("Center dot", settings.CenterDot, on => settings.CenterDot = on);
 
         Section("Behavior");
         Toggle("Magnetic snap", settings.Magnetism, on => settings.Magnetism = on);

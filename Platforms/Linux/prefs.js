@@ -38,15 +38,11 @@ export default class ApplePointerPreferences extends ExtensionPreferences {
         };
 
         toggle(pointer, 'enabled', 'ApplePointer');
-        choice(pointer, 'style', 'Style', ['arrow', 'dot'], ['Arrow', 'Dot']);
         choice(pointer, 'material', 'Material', ['glass', 'classic'], ['Glass', 'Classic']);
         number(pointer, 'arrow-size', 'Arrow size', 1, 2, 0.1, 1);
-        number(pointer, 'dot-size', 'Dot size', 0.5, 2, 0.1, 1);
-        number(pointer, 'dot-opacity', 'Dot opacity', 0.5, 1.5, 0.1, 1);
         number(pointer, 'contrast', 'Highlight contrast', 0.5, 2, 0.1, 1);
         toggle(pointer, 'specular', 'Specular highlight');
         toggle(pointer, 'high-contrast', 'Increase contrast');
-        toggle(pointer, 'center-dot', 'Center dot');
         toggle(behavior, 'magnetism', 'Magnetic snap');
         toggle(behavior, 'inertia', 'Fast-flight inertia');
         toggle(behavior, 'autohide', 'Auto-hide when idle');
