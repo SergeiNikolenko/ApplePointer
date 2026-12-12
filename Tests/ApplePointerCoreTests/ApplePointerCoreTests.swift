@@ -598,7 +598,7 @@ struct ApplePointerCoreTests {
         #expect(!CursorHideSafetyPolicy.shouldHideSystemCursor(envSuppressed))
     }
 
-    @Test("Apple Mouse & iPadOS Dot modes morph cleanly into button highlight, instant I-beam, resize, and hide while typing")
+    @Test("iPad Arrow tracks input over highlights and yields to text, resize, and typing hide")
     func appleMouseDotIBeamResizeAndTypingHide() {
         let config = PointerConfiguration()
         #expect(config.pointerShapeStyle == .appleMouse)
@@ -608,6 +608,8 @@ struct ApplePointerCoreTests {
         let engine = PointerEngine(initialPosition: CGPoint(x: 200, y: 200), timestamp: 0.0, configuration: config)
         let freeState = engine.step(dt: 1.0 / 120.0, timestamp: 1.0 / 120.0)
         #expect(freeState.arrowBlend > 0.99)
+        #expect(freeState.shapeOpacity == 0)
+        #expect(!freeState.usesGlass)
         #expect(freeState.resizeBlend < 0.01)
         #expect(freeState.resizeKind == .none)
         #expect(!freeState.isBeam)
@@ -659,7 +661,6 @@ struct ApplePointerCoreTests {
         #expect(dotState.arrowBlend < 0.02)
         #expect(dotState.pointerShapeStyle == .ipadDot)
 
-        // Switch back to Mouse mode, then snap to button -> arrowBlend -> 0
         engine.configuration.pointerShapeStyle = .appleMouse
         for i in 1...120 {
             _ = engine.step(dt: 1.0 / 120.0, timestamp: 3.3 + Double(i) / 120.0)
@@ -679,8 +680,26 @@ struct ApplePointerCoreTests {
         for i in 1...120 {
             snappedState = engine.step(dt: 1.0 / 120.0, timestamp: 4.4 + Double(i) / 120.0)
         }
-        #expect(snappedState.arrowBlend < 0.02)
+        #expect(snappedState.arrowBlend > 0.98)
+        #expect(snappedState.shapeOpacity > 0.98)
         #expect(snappedState.isSnapped)
+
+        let point = CGPoint(x: 187, y: 193)
+        engine.updatePointerPosition(point, timestamp: 5.41)
+        let moved = engine.step(dt: 1.0 / 120.0, timestamp: 5.42)
+        #expect(moved.arrowTip == point)
+        #expect(moved.center != point)
+        #expect(moved.usesGlass)
+        #expect(moved.innerPointerAlpha == 0)
+        engine.configuration.highContrast = true
+        #expect(!engine.step(dt: 1.0 / 120.0, timestamp: 5.43).usesGlass)
+        engine.configuration.highContrast = false
+        engine.configuration.liquidGlassEnabled = false
+        let classic = engine.step(dt: 1.0 / 120.0, timestamp: 5.44)
+        #expect(!classic.usesGlass)
+        #expect(classic.shapeOpacity > 0.98)
+        #expect(classic.arrowTip == point)
+        engine.configuration.liquidGlassEnabled = true
 
         // Entering split-view divider overrides button snap and morphs into splitHorizontal resize cursor
         engine.updateResizeCursor(.splitHorizontal)
@@ -767,7 +786,8 @@ struct ApplePointerCoreTests {
             snappedState = engine.step(dt: 1.0 / 120.0, timestamp: 2.0 + Double(i) / 120.0)
         }
         #expect(snappedState.isSnapped)
-        #expect(snappedState.arrowBlend < 0.02)
+        #expect(snappedState.arrowBlend > 0.98)
+        #expect(snappedState.shapeOpacity > 0.98)
         #expect(abs(snappedState.cornerRadius - 18.0) < 0.2)
         let expectedDefaultDark = PointerColorMatrix.contentOverlayDarkBackground.applyingHighlightContrast(
             isDarkBackground: true,

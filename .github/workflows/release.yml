@@ -11,10 +11,6 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  platform-artifacts:
-    if: github.ref == 'refs/heads/main'
-    uses: ./.github/workflows/platform-artifacts.yml
-
   macos:
     name: macOS Universal app
     if: github.ref == 'refs/heads/main'
@@ -69,13 +65,12 @@ jobs:
 
   publish:
     name: Publish GitHub Release
-    needs: [macos, platform-artifacts]
+    needs: macos
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: applepointer-*
-          merge-multiple: true
+          name: applepointer-macos
           path: assets
       - name: Verify and publish release assets
         env:

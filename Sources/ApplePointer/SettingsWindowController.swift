@@ -62,13 +62,15 @@ struct PointerStyleCard: View {
                             }
                         }
                     } else {
-                        Image(systemName: "cursorarrow")
-                            .font(.system(size: 20, weight: .medium))
-                            .foregroundStyle(.primary)
+                        Path(PadArrow.outline)
+                            .fill(.primary.opacity(liquidGlass ? 0.79 : 1))
+                            .overlay(Path(PadArrow.outline).stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 1.15))
+                            .frame(width: PadArrow.size.width, height: PadArrow.size.height)
+                            .scaleEffect(x: 1, y: -1)
                     }
                 }
 
-                Text(style == .appleMouse ? "Arrow" : "Dot")
+                Text(style == .appleMouse ? "iPad Arrow" : "Dot")
                     .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
                     .foregroundStyle(isSelected ? .primary : .secondary)
             }

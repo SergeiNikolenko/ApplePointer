@@ -43,66 +43,6 @@ final class LumaBridge: NSObject, CALayerDelegate, @unchecked Sendable {
     }
 }
 
-private struct SystemCursorAsset {
-    let image: CGImage
-    let size: CGSize
-    let anchorPoint: CGPoint
-}
-
-@MainActor
-private final class SystemCursorAssetLibrary {
-    let arrowAsset: SystemCursorAsset?
-
-    init() {
-        self.arrowAsset = Self.rasterize(cursor: .arrow)
-    }
-
-    private static func rasterize(cursor: NSCursor) -> SystemCursorAsset? {
-        let img = cursor.image
-        let size = img.size
-        guard size.width > 0, size.height > 0 else { return nil }
-
-        let scale: CGFloat = 4.0
-        let pxW = max(1, Int(ceil(size.width * scale)))
-        let pxH = max(1, Int(ceil(size.height * scale)))
-
-        guard let rep = NSBitmapImageRep(
-            bitmapDataPlanes: nil,
-            pixelsWide: pxW,
-            pixelsHigh: pxH,
-            bitsPerSample: 8,
-            samplesPerPixel: 4,
-            hasAlpha: true,
-            isPlanar: false,
-            colorSpaceName: .deviceRGB,
-            bytesPerRow: 0,
-            bitsPerPixel: 0
-        ) else {
-            return nil
-        }
-        rep.size = size
-
-        NSGraphicsContext.saveGraphicsState()
-        if let ctx = NSGraphicsContext(bitmapImageRep: rep) {
-            ctx.imageInterpolation = .high
-            ctx.shouldAntialias = true
-            NSGraphicsContext.current = ctx
-            img.draw(in: NSRect(origin: .zero, size: size), from: .zero, operation: .sourceOver, fraction: 1.0)
-        }
-        NSGraphicsContext.restoreGraphicsState()
-
-        guard let cgImage = rep.cgImage else { return nil }
-        let hot = cursor.hotSpot
-        let anchor = CGPoint(
-            x: max(0.0, min(1.0, hot.x / size.width)),
-            y: max(0.0, min(1.0, 1.0 - (hot.y / size.height)))
-        )
-        return SystemCursorAsset(image: cgImage, size: size, anchorPoint: anchor)
-    }
-}
-
-/// Authentic iPadOS resize pointer geometry (`UIPointerShape` + `UIPointerAccessory.arrowAccessoryWithPosition:`)
-/// used when the user selects `Dot` mode so resize cursors match the translucent iPadOS material language.
 @MainActor
 final class OverlayWindowController {
     @MainActor
@@ -122,7 +62,6 @@ final class OverlayWindowController {
         let beamContrastLayer: CALayer
         let colorMatrixFilter: NSObject?
         let gaussianBlurFilter: NSObject?
-        let arrowBlurFilter: NSObject?
         let specularMaskLayer: CALayer
         let specularImageLayer: CALayer
         let axCenterDotLayer: CAShapeLayer
@@ -134,8 +73,8 @@ final class OverlayWindowController {
         // 8. Inner pointer dot shown inside large snapped cards/widgets/Stage Manager tiles
         let innerPointerLayer: CALayer
 
-        // 2. Official Apple Mouse Arrow (Retina 4x NSCursor.arrow, exact hotspot anchor)
-        let arrowImageLayer: CALayer
+        let glass: PointerGlass
+        let arrowImageLayer: CAShapeLayer
 
         // 3. Authentic iPadOS Translucent Resize Cursor (CABackdropLayer + UIPointerAccessory) used in both Dot & Mouse modes
         let ipadResizeContainerLayer: CALayer
@@ -165,7 +104,6 @@ final class OverlayWindowController {
         let accessoryMaskLayer: CAShapeLayer
         let accessoryRimLayer: CAShapeLayer
 
-        private let cursorAssets: SystemCursorAssetLibrary
         private var lastAppliedMatrix: PointerColorMatrix?
         private var lastIPadResizeMatrix: PointerColorMatrix?
         private var lastIPadCrosshairMatrix: PointerColorMatrix?
@@ -177,9 +115,7 @@ final class OverlayWindowController {
         private var lastAccessoryTargetSize: CGSize = .zero
         private var isBlurFilterActive = false
         private var lastBlurRadius: CGFloat = 0
-        private var isArrowBlurActive = false
         private var isOrganicMaskActive = false
-        private var lastArrowBlurRadius: CGFloat = 0
         private var isLumaLayerEnabled = false
         private var lastRenderedState: PointerRenderState?
         private var lastRenderedLocalCenter: CGPoint = .zero
@@ -204,11 +140,9 @@ final class OverlayWindowController {
         init(
             screen: NSScreen,
             specularCGImage: CGImage?,
-            cursorAssets: SystemCursorAssetLibrary,
             onLumaChange: @escaping @Sendable (Double) -> Void
         ) {
             self.screen = screen
-            self.cursorAssets = cursorAssets
 
             let panel = NSPanel(
                 contentRect: screen.frame,
@@ -237,10 +171,9 @@ final class OverlayWindowController {
 
             let contentView = NSView(frame: NSRect(origin: .zero, size: screen.frame.size))
             contentView.wantsLayer = true
-            let rootLayer = CALayer()
+            guard let rootLayer = contentView.layer else { preconditionFailure("Missing layer-backed content view") }
             rootLayer.frame = NSRect(origin: .zero, size: screen.frame.size)
             rootLayer.backgroundColor = NSColor.clear.cgColor
-            contentView.layer = rootLayer
             panel.contentView = contentView
 
             let container = CALayer()
@@ -274,11 +207,6 @@ final class OverlayWindowController {
             gbFilter?.setValue("gaussianBlur", forKey: "name")
             gbFilter?.setValue(0.0, forKey: "inputRadius")
             self.gaussianBlurFilter = gbFilter
-
-            let arrowGbFilter = filterCls?.perform(filterSel, with: "gaussianBlur")?.takeUnretainedValue() as? NSObject
-            arrowGbFilter?.setValue("gaussianBlur", forKey: "name")
-            arrowGbFilter?.setValue(0.0, forKey: "inputRadius")
-            self.arrowBlurFilter = arrowGbFilter
 
             var createdBackdrop: CALayer?
             var createdLumaBackdrop: CALayer?
@@ -442,18 +370,8 @@ final class OverlayWindowController {
             container.addSublayer(centerDot)
             rootLayer.addSublayer(container)
 
-            // 2. Official Apple Mouse Arrow layer (exact NSCursor.arrow 4x Retina)
-            let arrowLayer = CALayer()
-            arrowLayer.zPosition = 110
-            arrowLayer.isHidden = true
-            arrowLayer.contentsScale = 4.0
-            arrowLayer.magnificationFilter = .trilinear
-            arrowLayer.minificationFilter = .trilinear
-            if let asset = cursorAssets.arrowAsset {
-                arrowLayer.contents = asset.image
-                arrowLayer.bounds = CGRect(origin: .zero, size: asset.size)
-                arrowLayer.anchorPoint = asset.anchorPoint
-            }
+            self.glass = PointerGlass(host: contentView, container: container, scale: screen.backingScaleFactor)
+            let arrowLayer = PadArrow.makeLayer()
             rootLayer.addSublayer(arrowLayer)
 
             // 3. Authentic iPadOS Translucent Resize Cursor layer (CABackdropLayer + UIPointerAccessory)
@@ -661,6 +579,7 @@ final class OverlayWindowController {
         }
 
         func hide() {
+            glass.hide()
             lastRenderedState = nil
             if !pointerContainerLayer.isHidden {
                 pointerContainerLayer.isHidden = true
@@ -749,6 +668,7 @@ final class OverlayWindowController {
             lastRenderedLocalCenter = localCenter
             lastRenderedProtectedBackdrop = isProtectedBackdrop
 
+            let tip = CGPoint(x: localCenter.x + state.specularOffset.x, y: localCenter.y - state.specularOffset.y)
             let organicRadii = state.organicContourRadii
             let hasOrganicContour = (organicRadii?.count == OrganicContour.sampleCount)
             let bounds: CGRect
@@ -778,8 +698,8 @@ final class OverlayWindowController {
                         let probeSide = max(20.0, 22.0 * state.pointerSizeMultiplier)
                         lumaBackdropLayer.bounds = CGRect(x: 0, y: 0, width: probeSide, height: probeSide)
                         lumaBackdropLayer.position = CGPoint(
-                            x: localCenter.x + 6.0 * state.pointerSizeMultiplier,
-                            y: localCenter.y - 8.5 * state.pointerSizeMultiplier
+                            x: tip.x + 6.0 * state.pointerSizeMultiplier,
+                            y: tip.y - 8.5 * state.pointerSizeMultiplier
                         )
                         lumaBackdropLayer.transform = CATransform3DIdentity
                     } else {
@@ -794,7 +714,7 @@ final class OverlayWindowController {
 
             // 2. Material rounded-rect / Text I-beam / iPadOS Dot layer
             let isLiquidGlass = state.materialPreset == .liquidGlass
-            let shapeMaskOpacity = max(0.0, 1.0 - max(state.arrowBlend, max(state.resizeBlend, max(state.crosshairBlend, state.specialCursorBlend))))
+            let shapeMaskOpacity = state.shapeOpacity
             let rectEffectiveOpacity = state.opacity * shapeMaskOpacity
             if rectEffectiveOpacity > 0.005 {
                 if pointerContainerLayer.isHidden {
@@ -823,9 +743,6 @@ final class OverlayWindowController {
                 }
                 pointerContainerLayer.opacity = Float(rectEffectiveOpacity)
 
-                // Exact 1-to-1 iPadOS 27 pointeruid (PUIDPointerShapeView) pipeline:
-                // pure CABackdropLayer + CAFilter("colorMatrix") + Specular@2x.png ("plusL").
-                // No synthetic drop shadows, fake flat sheen gradients, or hard border strokes.
                 if state.isBeam {
                     pointerContainerLayer.shadowColor = (state.isDarkBackground ? NSColor.black : NSColor.white).cgColor
                     pointerContainerLayer.shadowOpacity = 0.45
@@ -841,14 +758,18 @@ final class OverlayWindowController {
 
                 materialContainerLayer.bounds = bounds
                 materialContainerLayer.position = mid
-                materialContainerLayer.opacity = Float(state.intensity)
+                let contour = hasOrganicContour ? organicRadii.map { Self.makeSmoothOrganicPath(radii: $0, center: mid) } : nil
+                let hasLens = glass.update(state, container: pointerContainerLayer, radius: clampedCornerRadius,
+                                           contour: contour,
+                                           protected: isProtectedBackdrop)
+                materialContainerLayer.opacity = Float(state.intensity * (hasLens ? (state.isSnapped ? 0.24 : 0.35) : 1))
                 if materialContainerLayer.borderWidth != 0 {
                     materialContainerLayer.borderWidth = 0
                     materialContainerLayer.borderColor = nil
                 }
-                if let organicRadii, hasOrganicContour {
+                if let contour {
                     organicContourMaskLayer.frame = bounds
-                    organicContourMaskLayer.path = Self.makeSmoothOrganicPath(radii: organicRadii, center: mid)
+                    organicContourMaskLayer.path = contour
                     if !isOrganicMaskActive {
                         materialContainerLayer.cornerRadius = 0.0
                         materialContainerLayer.mask = organicContourMaskLayer
@@ -907,9 +828,8 @@ final class OverlayWindowController {
                     y: mid.y - state.specularOffset.y
                 )
                 specularImageLayer.transform = CATransform3DMakeScale(state.specularScale, state.specularScale, 1.0)
-                // Exact Apple pointeruid Specular@2x.png ("plusL") highlight glide inside snapped controls
-                let visualSpecular = state.isSnapped && !state.isBeam
-                    ? min(0.24, state.specularAlpha * (isLiquidGlass ? 2.2 : 1.6))
+                let visualSpecular = state.isSnapped && !state.isBeam && !state.highContrast
+                    ? min(hasLens ? 0.11 : 0.24, state.specularAlpha * (isLiquidGlass ? 2.2 : 1.6))
                     : 0.0
                 specularImageLayer.opacity = Float(visualSpecular)
 
@@ -924,6 +844,7 @@ final class OverlayWindowController {
                     axCenterDotLayer.isHidden = true
                 }
             } else if !pointerContainerLayer.isHidden {
+                glass.hide()
                 pointerContainerLayer.isHidden = true
             }
 
@@ -953,25 +874,20 @@ final class OverlayWindowController {
                 innerPointerLayer.isHidden = true
             }
 
-            // 3. Official Apple Mouse Arrow (exact macOS 27 / iPadOS 26 NSCursor.arrow)
             let arrowOpacity = state.opacity * state.arrowBlend
-            if arrowOpacity > 0.005, cursorAssets.arrowAsset != nil {
-                if arrowImageLayer.isHidden {
-                    arrowImageLayer.isHidden = false
-                }
-                let morphScale = 0.84 + 0.16 * state.arrowBlend
-                let totalArrowScale = state.pointerSizeMultiplier * state.totalScale * morphScale
-                arrowImageLayer.position = localCenter
-                arrowImageLayer.transform = CATransform3DMakeScale(totalArrowScale, totalArrowScale, 1.0)
+            arrowImageLayer.isHidden = arrowOpacity <= 0.005
+            if !arrowImageLayer.isHidden {
+                let scale = state.pointerSizeMultiplier * state.totalScale * (0.84 + 0.16 * state.arrowBlend)
+                arrowImageLayer.position = tip
+                arrowImageLayer.transform = CATransform3DMakeScale(scale, scale, 1)
                 arrowImageLayer.opacity = Float(arrowOpacity)
-
-                applyBlur(state.blurRadius, to: arrowImageLayer, filter: arrowBlurFilter, activeFlag: &isArrowBlurActive, lastRadius: &lastArrowBlurRadius)
-            } else if !arrowImageLayer.isHidden {
-                arrowImageLayer.isHidden = true
+                let light = state.isDarkBackground
+                let solid = state.highContrast || isProtectedBackdrop || !isLiquidGlass
+                arrowImageLayer.fillColor = NSColor(white: light ? 0.99 : 0.07, alpha: solid ? 1 : 0.79).cgColor
+                arrowImageLayer.strokeColor = NSColor(white: light ? 0 : 1, alpha: solid ? 1 : 0.9).cgColor
+                arrowImageLayer.lineWidth = state.highContrast ? 1.8 : 1.15
             }
 
-            // 4. Custom iPadOS Translucent Resize Cursor (used in both Dot and Mouse modes;
-            // Mouse mode only swaps the free-floating dot for the Apple arrow).
             let resizeOpacity = state.opacity * state.resizeBlend
             if resizeOpacity > 0.005 && state.resizeKind != .none {
                 let morphScale = 0.84 + 0.16 * state.resizeBlend
@@ -1170,7 +1086,6 @@ final class OverlayWindowController {
     private var isElevatedAboveCaptureOverlays = false
     private var cachedPrimaryDisplayHeight: CGFloat = CGDisplayBounds(CGMainDisplayID()).height
     private let specularImage: CGImage?
-    private var cursorAssets: SystemCursorAssetLibrary?
 
     var hasActiveOverlay: Bool {
         !overlays.isEmpty && displayLink != nil && isVisible
@@ -1203,9 +1118,6 @@ final class OverlayWindowController {
     }
 
     func start() {
-        if cursorAssets == nil {
-            cursorAssets = SystemCursorAssetLibrary()
-        }
         rebuildScreens()
         if screenObserver == nil {
             screenObserver = NotificationCenter.default.addObserver(
@@ -1403,11 +1315,9 @@ final class OverlayWindowController {
             overlay.panel.orderOut(nil)
             overlay.panel.close()
         }
-        let assets = cursorAssets ?? SystemCursorAssetLibrary()
-        cursorAssets = assets
         let currentCallback = onLumaChange
         overlays = NSScreen.screens.map { screen in
-            ScreenOverlay(screen: screen, specularCGImage: specularImage, cursorAssets: assets) { luma in
+            ScreenOverlay(screen: screen, specularCGImage: specularImage) { luma in
                 currentCallback?(luma)
             }
         }
@@ -1437,9 +1347,10 @@ final class OverlayWindowController {
         let caret = onSmoothCaretFrame?(dt, uptime) ?? .hidden
         let appKitCenter = CGPoint(x: state.center.x, y: primaryHeight - state.center.y)
 
-        let matchedIndex = overlays.firstIndex { $0.screen.frame.contains(appKitCenter) }
+        let focus = state.arrowBlend > 0.5 ? CGPoint(x: state.arrowTip.x, y: primaryHeight - state.arrowTip.y) : appKitCenter
+        let matchedIndex = overlays.firstIndex { $0.screen.frame.contains(focus) }
             ?? overlays.indices.min { a, b in
-                distanceSquared(from: appKitCenter, to: overlays[a].screen.frame) < distanceSquared(from: appKitCenter, to: overlays[b].screen.frame)
+                distanceSquared(from: focus, to: overlays[a].screen.frame) < distanceSquared(from: focus, to: overlays[b].screen.frame)
             }
 
         CATransaction.begin()

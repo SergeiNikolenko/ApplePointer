@@ -19,7 +19,7 @@ public enum PointerShapeStyle: String, Codable, CaseIterable, Sendable {
 
     public var displayName: String {
         switch self {
-        case .appleMouse: return "Mouse"
+        case .appleMouse: return "iPad Arrow"
         case .ipadDot: return "Dot"
         }
     }
@@ -622,6 +622,23 @@ public enum Burette3DTargetParser {
 
 public struct PointerRenderState: Equatable, Sendable {
     public let center: CGPoint
+    public let highlightBlend: CGFloat
+
+    public var arrowTip: CGPoint {
+        CGPoint(x: center.x + specularOffset.x, y: center.y + specularOffset.y)
+    }
+
+    public var shapeOpacity: CGFloat {
+        let glyph = max(resizeBlend, crosshairBlend, specialCursorBlend)
+        let arrowMask = arrowBlend * (1 - highlightBlend)
+        return max(0, 1 - max(arrowMask, glyph))
+    }
+
+    public var usesGlass: Bool {
+        guard !isBeam, !highContrast, !suppressSnappedOutline else { return false }
+        return isSnapped ? materialPreset == .liquidGlass : pointerShapeStyle == .ipadDot && isDotLiquidGlass
+    }
+
     public let size: CGSize
     public let cornerRadius: CGFloat
     public let totalScale: CGFloat
@@ -665,6 +682,7 @@ public struct PointerRenderState: Equatable, Sendable {
 
     public init(
         center: CGPoint,
+        highlightBlend: CGFloat = 0,
         size: CGSize,
         cornerRadius: CGFloat,
         totalScale: CGFloat,
@@ -707,6 +725,7 @@ public struct PointerRenderState: Equatable, Sendable {
         organicContourRadii: [CGFloat]? = nil
     ) {
         self.center = center
+        self.highlightBlend = highlightBlend
         self.size = size
         self.cornerRadius = cornerRadius
         self.totalScale = totalScale
