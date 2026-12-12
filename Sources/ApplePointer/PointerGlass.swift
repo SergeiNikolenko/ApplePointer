@@ -47,7 +47,8 @@ final class PointerGlass {
     private var profile: GlassProfile?
     private let sheen = CAGradientLayer()
     private let edge = CAGradientLayer()
-    private let mask = CAShapeLayer()
+    private let stroke = CAShapeLayer()
+    private let reflection = CALayer()
 
     init(container: CALayer, scale: CGFloat) {
         let factory = NSClassFromString("CAFilter") as? NSObject.Type
@@ -78,19 +79,23 @@ final class PointerGlass {
             lens = nil
             filter = nil
         }
-        sheen.colors = [NSColor.white.withAlphaComponent(0.58).cgColor,
-                        NSColor.white.withAlphaComponent(0.08).cgColor,
-                        NSColor.black.withAlphaComponent(0.12).cgColor,
-                        NSColor.white.withAlphaComponent(0.4).cgColor]
-        sheen.locations = [0, 0.26, 0.73, 1]
-        edge.colors = [NSColor.white.cgColor, NSColor.white.withAlphaComponent(0.08).cgColor,
-                       NSColor.black.withAlphaComponent(0.2).cgColor, NSColor.white.withAlphaComponent(0.76).cgColor]
-        edge.locations = [0, 0.33, 0.67, 1]
-        mask.contentsScale = scale
-        mask.fillColor = nil
-        mask.strokeColor = NSColor.white.cgColor
-        mask.lineWidth = 1.5
-        edge.mask = mask
+        sheen.colors = [NSColor.white.withAlphaComponent(0.32).cgColor,
+                        NSColor.clear.cgColor, NSColor.clear.cgColor,
+                        NSColor.white.withAlphaComponent(0.17).cgColor]
+        sheen.locations = [0, 0.24, 0.8, 1]
+        edge.type = .conic
+        edge.startPoint = CGPoint(x: 0.5, y: 0.5)
+        edge.colors = [1.0, 0.80, 0.30, 0.09, 0.20, 0.62, 0.20, 0.09, 0.30, 0.80, 1.0].map {
+            NSColor.white.withAlphaComponent($0).cgColor
+        }
+        edge.locations = [0, 0.065, 0.15, 0.25, 0.36, 0.5, 0.64, 0.75, 0.85, 0.935, 1]
+        stroke.contentsScale = scale
+        stroke.fillColor = nil
+        stroke.strokeColor = NSColor.white.cgColor
+        stroke.lineWidth = 1.5
+        reflection.contentsScale = scale
+        reflection.masksToBounds = true
+        lens?.borderColor = NSColor.black.withAlphaComponent(0.13).cgColor
         edge.isHidden = true
         container.addSublayer(edge)
     }
@@ -120,30 +125,35 @@ final class PointerGlass {
         edge.isHidden = state.rimSpecularAlpha < 0.001
         if !edge.isHidden {
             edge.frame = bounds
-            mask.frame = bounds
-            mask.path = path
-            edge.startPoint = light
-            edge.endPoint = opposite
-            edge.opacity = Float(state.rimSpecularAlpha * strength)
+            edge.endPoint = light
+            edge.opacity = Float(min(1, state.rimSpecularAlpha * strength * (state.isSnapped ? 1 : 1.85)))
         }
         guard let lens, let filter, contour == nil,
               let next = GlassProfile(size: bounds.size, radius: radius, snapped: state.isSnapped) else {
             lens?.isHidden = true
+            stroke.frame = bounds
+            stroke.path = path
+            edge.mask = stroke
             return false
         }
         if profile != next {
-            guard let map = next.makeMap() else {
-                lens.isHidden = true
+            guard let maps = next.makeMaps() else {
+                hide()
                 return false
             }
-            filter.setValue(map, forKey: "inputMaskImage")
+            reflection.contents = maps.reflection
+            filter.setValue(maps.refraction, forKey: "inputMaskImage")
             filter.setValue(next.depth * 2, forKey: "inputAmount")
             lens.filters = [filter]
             profile = next
         }
+        reflection.frame = bounds
+        reflection.cornerRadius = radius
+        if edge.mask !== reflection { edge.mask = reflection }
         lens.frame = bounds
         lens.cornerRadius = radius
         lens.isHidden = false
+        lens.borderWidth = state.isDarkBackground || edge.isHidden ? 0 : 0.75
         let contrast = NSColor(white: state.isDarkBackground ? 1 : 0, alpha: 0.16 * strength)
         lens.backgroundColor = state.isSnapped ? nil : contrast.cgColor
         sheen.frame = bounds

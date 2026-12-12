@@ -11,7 +11,7 @@ ApplePointer draws a native overlay inspired by the [iPadOS pointer](https://dev
 - **Magnetic Snap & Continuous Shape Morphing** — Uses macOS Accessibility hit-testing and geometry resolution to snap cleanly onto buttons, toolbar items, segmented controls, sidebar rows, tabs, sliders, and menu bar items while preserving their padding and corner radii.
 - **Analytical Spring Physics** — Critically and underdamped analytical 1D springs drive position, shape morphing, slip damping, press compression, fast-flight inertia (skipping intermediate buttons during rapid pointer flights), and idle auto-hide wake-up.
 - **iPad Arrow** — A rounded, adaptive arrow follows the click position directly while the highlight moves independently underneath. Dot keeps the original morphing behavior.
-- **Liquid Glass** — A native lens bends the background near the edges of compatible highlights, leaving the center clear for text. Turn on Glass Dot for a stronger lens on the free pointer, and Glass Sheen & Rim for directional reflections. The effect runs locally without web content. Classic, protected surfaces, increased contrast, reduced transparency and systems without the required filters use the adaptive material instead.
+- **Liquid Glass** — A native lens bends the background near the edges of compatible highlights, leaving the center clear for text. Turn on Glass Dot for a stronger lens on the free pointer, and Glass Sheen & Rim for directional reflections. The native implementation takes inspiration from [Archis Vaze’s refraction profile](https://liquidglass.archisvaze.com/) and [YinChao’s directional glare and edge reflections](https://liquid-glass.yinchao.dev/). It runs locally without web content. Classic, protected surfaces, increased contrast, reduced transparency and systems without the required filters use the adaptive material instead.
 - **Dock** — Follows the magnified icon without a second scale animation or a separate pointer inside the highlight.
 - **Constrained Vertical I-Beam & Smooth Typing Caret** — Morphs into a line-height-matched vertical I-beam over text fields and editors, includes a VS Code-style smooth gliding typing caret, and hides the pointer while typing with trackpad palm rejection.
 - **Unified Translucent Cursor Set** — Renders resize arrows, SpringBoard curved window-corner arcs, split dividers, open/closed hand, zoom, eyedropper, crosshair, and `UIPointerAccessory` slider chevrons in one consistent translucent material language, while automatically yielding to screen capture overlays (macOS Screenshot, CleanShot X) and optional bespoke creative tool cursors.
@@ -36,7 +36,7 @@ ApplePointer lives quietly in the menu bar (`⌃⌥⌘P` toggles it on or off an
 
 Download the Universal (`arm64` + `x86_64`) DMG or ZIP from [Releases](https://github.com/SergeiNikolenko/ApplePointer/releases/latest) (requires **macOS 14 Sonoma or later**):
 
-1. Open `ApplePointer-1.3.1.dmg` and drag **ApplePointer.app** to `/Applications`.
+1. Open `ApplePointer-1.3.2.dmg` and drag **ApplePointer.app** to `/Applications`.
 2. Because this open-source build is ad-hoc signed rather than Apple notarized, clear the quarantine attribute if macOS blocks the first launch:
 
 ```bash
