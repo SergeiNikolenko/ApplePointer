@@ -370,7 +370,7 @@ final class OverlayWindowController {
             container.addSublayer(centerDot)
             rootLayer.addSublayer(container)
 
-            self.glass = PointerGlass(host: contentView, container: container, scale: screen.backingScaleFactor)
+            self.glass = PointerGlass(container: container, scale: screen.backingScaleFactor)
             let arrowLayer = PadArrow.makeLayer()
             rootLayer.addSublayer(arrowLayer)
 
@@ -762,7 +762,9 @@ final class OverlayWindowController {
                 let hasLens = glass.update(state, container: pointerContainerLayer, radius: clampedCornerRadius,
                                            contour: contour,
                                            protected: isProtectedBackdrop)
-                materialContainerLayer.opacity = Float(state.intensity * (hasLens ? (state.isSnapped ? 0.24 : 0.35) : 1))
+                materialContainerLayer.isHidden = hasLens
+                materialContainerLayer.opacity = Float(state.intensity)
+                specularMaskLayer.cornerCurve = hasLens ? .circular : .continuous
                 if materialContainerLayer.borderWidth != 0 {
                     materialContainerLayer.borderWidth = 0
                     materialContainerLayer.borderColor = nil

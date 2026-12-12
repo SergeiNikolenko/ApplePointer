@@ -771,7 +771,8 @@ public final class PointerEngine: @unchecked Sendable {
         height.step(to: Double(targetRect.height), dt: dt, parameters: ApplePointerConstants.Springs.standardShape)
         cornerRadius.step(to: Double(targetCornerRadius), dt: dt, parameters: ApplePointerConstants.Springs.standardShape)
 
-        let targetArrowBlend: Double = (configuration.pointerShapeStyle == .appleMouse && !isBeam && !isResizing && !isCrosshair && !isSpecialCursor) ? 1.0 : 0.0
+        let onDock = isSnapped && activeTarget?.isDockItem == true
+        let targetArrowBlend: Double = (!onDock && configuration.pointerShapeStyle == .appleMouse && !isBeam && !isResizing && !isCrosshair && !isSpecialCursor) ? 1.0 : 0.0
         highlightBlend.step(to: isSnapped && !isBeam ? 1.0 : 0.0, dt: dt, parameters: ApplePointerConstants.Springs.standardShape)
         let targetResizeBlend: Double = isResizing ? 1.0 : 0.0
         let targetCrosshairBlend: Double = isCrosshair ? 1.0 : 0.0
@@ -808,7 +809,7 @@ public final class PointerEngine: @unchecked Sendable {
         let rubberStrength: Double = isLiquidGlass ? 1.0 : 0.0
         var targetElasticX = 1.0
         var targetElasticY = 1.0
-        if isLiquidGlass && isSnapped && !isBeam && (mappedSlip.x < 1.0 || mappedSlip.y < 1.0) {
+        if isLiquidGlass && isSnapped && !onDock && !isBeam && (mappedSlip.x < 1.0 || mappedSlip.y < 1.0) {
             let halfW = max(Double(targetRect.width) * 0.5, 12.0)
             let halfH = max(Double(targetRect.height) * 0.5, 12.0)
             let pullX = min(1.0, abs(Double(rawDeltaX)) / halfW) * (mappedSlip.x < 1.0 ? 1.0 : 0.0)
@@ -902,7 +903,7 @@ public final class PointerEngine: @unchecked Sendable {
 
         // 7. Pressed scale
         let targetPressedScale: Double
-        if isPressed {
+        if isPressed && !onDock {
             targetPressedScale = isSnapped && !isBeam
                 ? Double(ApplePointerConstants.Effect.underlayingPointerPressedScaleFactor)
                 : Double(ApplePointerConstants.Effect.systemPointerPressedScale)
@@ -967,7 +968,7 @@ public final class PointerEngine: @unchecked Sendable {
         perspectiveTiltYSpring.step(to: targetTiltY, dt: dt, parameters: ApplePointerConstants.Springs.standardShape)
 
         let suppressSnappedOutline = isSnapped && !isBeam && (activeTarget?.suppressOutline ?? false)
-        let isLargeSnappedTarget = configuration.pointerShapeStyle == .ipadDot && isSnapped && !isBeam
+        let isLargeSnappedTarget = !onDock && configuration.pointerShapeStyle == .ipadDot && isSnapped && !isBeam
             && !suppressSnappedOutline
             && max(targetRect.width, targetRect.height) >= 110.0
             && min(targetRect.width, targetRect.height) >= 44.0

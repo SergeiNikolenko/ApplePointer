@@ -42,33 +42,54 @@ enum PadArrow {
 
 @MainActor
 final class PointerGlass {
-    private let lens: NSView?
-    private let bevel = CAShapeLayer()
+    private let lens: CALayer?
+    private let filter: NSObject?
+    private var profile: GlassProfile?
+    private let sheen = CAGradientLayer()
     private let edge = CAGradientLayer()
     private let mask = CAShapeLayer()
 
-    init(host: NSView, container: CALayer, scale: CGFloat) {
-        if #available(macOS 26.0, *) {
-            let view = NSGlassEffectView()
-            view.style = .clear
-            view.isHidden = true
-            view.wantsLayer = true
-            bevel.fillColor = nil
-            bevel.strokeColor = NSColor.white.cgColor
-            bevel.contentsScale = scale
-            view.layer?.mask = bevel
-            host.addSubview(view)
-            lens = view
+    init(container: CALayer, scale: CGFloat) {
+        let factory = NSClassFromString("CAFilter") as? NSObject.Type
+        let selector = NSSelectorFromString("filterWithType:")
+        if let factory, factory.responds(to: selector), factory.responds(to: NSSelectorFromString("filterTypes")),
+           let types = factory.perform(NSSelectorFromString("filterTypes"))?.takeUnretainedValue() as? [String],
+           types.contains("displacementMap"),
+           let effect = factory.perform(selector, with: "displacementMap")?.takeUnretainedValue() as? NSObject,
+           let keys = effect.value(forKey: "inputKeys") as? [String],
+           Set(["inputAmount", "inputOffset", "inputMaskImage"]).isSubset(of: keys),
+           let backdrop = NSClassFromString("CABackdropLayer") as? CALayer.Type {
+            let layer = backdrop.init()
+            layer.setValue(true, forKey: "windowServerAware")
+            layer.setValue(true, forKey: "enabled")
+            layer.setValue(1.0, forKey: "scale")
+            layer.setValue("ApplePointerRefraction", forKey: "groupName")
+            layer.setValue(false, forKey: "allowsInPlaceFiltering")
+            layer.contentsScale = scale
+            layer.masksToBounds = true
+            layer.isHidden = true
+            let neutral = CGFloat(128) / 255
+            effect.setValue(NSValue(point: CGPoint(x: neutral, y: neutral)), forKey: "inputOffset")
+            lens = layer
+            filter = effect
+            container.insertSublayer(layer, at: 0)
+            layer.addSublayer(sheen)
         } else {
             lens = nil
+            filter = nil
         }
+        sheen.colors = [NSColor.white.withAlphaComponent(0.58).cgColor,
+                        NSColor.white.withAlphaComponent(0.08).cgColor,
+                        NSColor.black.withAlphaComponent(0.12).cgColor,
+                        NSColor.white.withAlphaComponent(0.4).cgColor]
+        sheen.locations = [0, 0.26, 0.73, 1]
         edge.colors = [NSColor.white.cgColor, NSColor.white.withAlphaComponent(0.08).cgColor,
                        NSColor.black.withAlphaComponent(0.2).cgColor, NSColor.white.withAlphaComponent(0.76).cgColor]
         edge.locations = [0, 0.33, 0.67, 1]
         mask.contentsScale = scale
         mask.fillColor = nil
         mask.strokeColor = NSColor.white.cgColor
-        mask.lineWidth = 1.8
+        mask.lineWidth = 1.5
         edge.mask = mask
         edge.isHidden = true
         container.addSublayer(edge)
@@ -89,41 +110,47 @@ final class PointerGlass {
         let strength = min(1, state.intensity * 2)
         let path = contour ?? CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
         container.shadowColor = NSColor.black.cgColor
-        container.shadowOpacity = Float(state.isSnapped ? state.liftShadowAlpha * 0.65 : 0.12)
+        container.shadowOpacity = Float(state.isSnapped ? state.liftShadowAlpha * 0.5 : 0.23)
         container.shadowOffset = CGSize(width: 0, height: -1.75)
         container.shadowRadius = state.isSnapped ? 4 : 2
         container.shadowPath = path
+        let d = state.rimLightDirection
+        let light = CGPoint(x: 0.5 + d.x * 0.5, y: 0.5 + d.y * 0.5)
+        let opposite = CGPoint(x: 1 - light.x, y: 1 - light.y)
         edge.isHidden = state.rimSpecularAlpha < 0.001
         if !edge.isHidden {
             edge.frame = bounds
             mask.frame = bounds
             mask.path = path
-            let d = state.rimLightDirection
-            edge.startPoint = CGPoint(x: 0.5 + d.x * 0.5, y: 0.5 + d.y * 0.5)
-            edge.endPoint = CGPoint(x: 1 - edge.startPoint.x, y: 1 - edge.startPoint.y)
+            edge.startPoint = light
+            edge.endPoint = opposite
             edge.opacity = Float(state.rimSpecularAlpha * strength)
         }
-        guard #available(macOS 26.0, *), let glass = lens as? NSGlassEffectView,
-              contour == nil, abs(state.perspectiveTiltY) < 0.001 else {
+        guard let lens, let filter, contour == nil,
+              let next = GlassProfile(size: bounds.size, radius: radius, snapped: state.isSnapped) else {
             lens?.isHidden = true
             return false
         }
-        let width = bounds.width * state.totalScale * state.elasticScaleX
-        let height = bounds.height * state.totalScale * state.elasticScaleY
-        guard min(width, height) > 5 else {
-            glass.isHidden = true
-            return false
+        if profile != next {
+            guard let map = next.makeMap() else {
+                lens.isHidden = true
+                return false
+            }
+            filter.setValue(map, forKey: "inputMaskImage")
+            filter.setValue(next.depth * 2, forKey: "inputAmount")
+            lens.filters = [filter]
+            profile = next
         }
-        glass.frame = CGRect(x: container.position.x - width / 2, y: container.position.y - height / 2,
-                             width: width, height: height)
-        glass.cornerRadius = min(min(width, height) / 2, radius * state.totalScale)
-        let thickness = min(7, min(width, height) * 0.15)
-        bevel.frame = glass.bounds
-        bevel.lineWidth = thickness * 2
-        bevel.path = CGPath(roundedRect: glass.bounds, cornerWidth: glass.cornerRadius,
-                            cornerHeight: glass.cornerRadius, transform: nil)
-        glass.alphaValue = CGFloat(container.opacity) * strength * 0.78
-        glass.isHidden = false
+        lens.frame = bounds
+        lens.cornerRadius = radius
+        lens.isHidden = false
+        let contrast = NSColor(white: state.isDarkBackground ? 1 : 0, alpha: 0.16 * strength)
+        lens.backgroundColor = state.isSnapped ? nil : contrast.cgColor
+        sheen.frame = bounds
+        sheen.startPoint = light
+        sheen.endPoint = opposite
+        let lightAlpha = Float(state.rimSpecularAlpha * (state.isSnapped ? 0.55 : 1.6) * strength)
+        sheen.opacity = min(1, lightAlpha)
         return true
     }
 }
