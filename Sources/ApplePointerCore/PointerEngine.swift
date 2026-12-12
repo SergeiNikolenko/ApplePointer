@@ -54,6 +54,7 @@ public final class PointerEngine: @unchecked Sendable {
     private var recenterShiftX = Spring1D(value: 0.0)
     private var recenterShiftY = Spring1D(value: 0.0)
     private var arrowBlend = Spring1D(value: 1.0)
+    private var highlightBlend = Spring1D(value: 0.0)
     private var resizeBlend = Spring1D(value: 0.0)
     private var crosshairBlend = Spring1D(value: 0.0)
     private var specialCursorBlend = Spring1D(value: 0.0)
@@ -770,7 +771,8 @@ public final class PointerEngine: @unchecked Sendable {
         height.step(to: Double(targetRect.height), dt: dt, parameters: ApplePointerConstants.Springs.standardShape)
         cornerRadius.step(to: Double(targetCornerRadius), dt: dt, parameters: ApplePointerConstants.Springs.standardShape)
 
-        let targetArrowBlend: Double = (configuration.pointerShapeStyle == .appleMouse && !isSnapped && !isResizing && !isCrosshair && !isSpecialCursor) ? 1.0 : 0.0
+        let targetArrowBlend: Double = (configuration.pointerShapeStyle == .appleMouse && !isBeam && !isResizing && !isCrosshair && !isSpecialCursor) ? 1.0 : 0.0
+        highlightBlend.step(to: isSnapped && !isBeam ? 1.0 : 0.0, dt: dt, parameters: ApplePointerConstants.Springs.standardShape)
         let targetResizeBlend: Double = isResizing ? 1.0 : 0.0
         let targetCrosshairBlend: Double = isCrosshair ? 1.0 : 0.0
         let targetSpecialBlend: Double = isSpecialCursor ? 1.0 : 0.0
@@ -965,7 +967,7 @@ public final class PointerEngine: @unchecked Sendable {
         perspectiveTiltYSpring.step(to: targetTiltY, dt: dt, parameters: ApplePointerConstants.Springs.standardShape)
 
         let suppressSnappedOutline = isSnapped && !isBeam && (activeTarget?.suppressOutline ?? false)
-        let isLargeSnappedTarget = isSnapped && !isBeam
+        let isLargeSnappedTarget = configuration.pointerShapeStyle == .ipadDot && isSnapped && !isBeam
             && !suppressSnappedOutline
             && max(targetRect.width, targetRect.height) >= 110.0
             && min(targetRect.width, targetRect.height) >= 44.0
@@ -1065,6 +1067,7 @@ public final class PointerEngine: @unchecked Sendable {
 
         let state = PointerRenderState(
             center: centerPt,
+            highlightBlend: max(0, min(1, CGFloat(highlightBlend.value))),
             size: CGSize(width: max(1.0, width.value), height: max(1.0, height.value)),
             cornerRadius: max(0.0, CGFloat(cornerRadius.value)),
             totalScale: totalScale,
@@ -1121,7 +1124,8 @@ public final class PointerEngine: @unchecked Sendable {
     }
 
     private static func statesEffectivelyEqual(_ a: PointerRenderState, _ b: PointerRenderState) -> Bool {
-        abs(a.center.x - b.center.x) < 0.04
+        a.arrowTip == b.arrowTip
+            && abs(a.center.x - b.center.x) < 0.04
             && abs(a.center.y - b.center.y) < 0.04
             && abs(a.size.width - b.size.width) < 0.04
             && abs(a.size.height - b.size.height) < 0.04
@@ -1131,6 +1135,7 @@ public final class PointerEngine: @unchecked Sendable {
             && abs(a.opacity - b.opacity) < 0.002
             && abs(a.blurRadius - b.blurRadius) < 0.01
             && abs(a.lumaMix - b.lumaMix) < 0.002
+            && abs(a.highlightBlend - b.highlightBlend) < 0.002
             && abs(a.arrowBlend - b.arrowBlend) < 0.002
             && abs(a.resizeBlend - b.resizeBlend) < 0.002
             && abs(a.crosshairBlend - b.crosshairBlend) < 0.002

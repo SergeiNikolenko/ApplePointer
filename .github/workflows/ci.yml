@@ -18,6 +18,3 @@ jobs:
         env:
           SIGN_IDENTITY: "-"
         run: ./scripts/build-app.sh
-
-  platform-artifacts:
-    uses: ./.github/workflows/platform-artifacts.yml
