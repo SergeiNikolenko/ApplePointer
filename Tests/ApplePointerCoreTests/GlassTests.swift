@@ -8,15 +8,39 @@ struct GlassTests {
             let size = CGSize(width: snapped ? 124 : 19, height: snapped ? 52 : 19)
             let p = try #require(GlassProfile(size: size, radius: size.height / 2, snapped: snapped))
             let x = p.width / 2, y = p.height / 2
-            #expect(p.displacement(x: x, y: y) == .zero)
-            #expect(p.displacement(x: 0, y: y).x > 0.9)
-            #expect(p.displacement(x: p.width - 1, y: y).x < -0.9)
-            #expect(p.displacement(x: x, y: 0).y < -0.9)
-            #expect(p.displacement(x: x, y: p.height - 1).y > 0.9)
-            let image = try #require(p.makeMap())
-            #expect(image.width == p.width && image.height == p.height)
+            #expect(p.sample(x: x, y: y).offset == .zero)
+            #expect(p.sample(x: 0, y: y).offset.x > 0.9)
+            #expect(p.sample(x: p.width - 1, y: y).offset.x < -0.9)
+            #expect(p.sample(x: x, y: 0).offset.y < -0.9)
+            #expect(p.sample(x: x, y: p.height - 1).offset.y > 0.9)
+            let maps = try #require(p.makeMaps())
+            for image in [maps.refraction, maps.reflection] {
+                #expect(image.width == p.width && image.height == p.height)
+            }
+            let data = try #require(maps.reflection.dataProvider?.data)
+            let bytes = try #require(CFDataGetBytePtr(data))
+            let row = y * maps.reflection.bytesPerRow
+            #expect(bytes[row + 1] > 190)
+            #expect(bytes[row + 2 * x + 1] == 0)
         }
         #expect(GlassProfile(size: .zero, radius: 0, snapped: false) == nil)
+    }
+
+    @Test func bevelBendsAndReflectsOnlyNearTheRim() throws {
+        for side in [14.25, 19, 38, 52] {
+            let p = try #require(GlassProfile(size: CGSize(width: side, height: side), radius: side / 2, snapped: false))
+            let y = p.height / 2
+            let samples = (0...p.width / 2).map { p.sample(x: $0, y: y) }
+            #expect(samples[0].reflection > 0.75)
+            #expect(samples[y].reflection == 0)
+            for (outer, inner) in zip(samples, samples.dropFirst()) {
+                #expect(outer.offset.x >= inner.offset.x && inner.offset.x >= 0)
+                #expect(outer.reflection >= inner.reflection && inner.reflection >= 0)
+            }
+            let shoulder = samples[Int(p.bevel / 2)]
+            #expect(shoulder.offset.x > 0.1 && shoulder.offset.x < 0.43)
+            #expect(shoulder.reflection < 0.2)
+        }
     }
 
     @Test func avatarsAreNotOrdinarySquares() {
