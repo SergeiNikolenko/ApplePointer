@@ -21,7 +21,7 @@ On macOS, ApplePointer replaces or augments the system cursor with a native over
 
 ![Unified iPadOS and Liquid Glass Cursor Set](docs/assets/cursors-gallery.png)
 
-## Settings
+## macOS Settings
 
 ApplePointer lives quietly in the menu bar (`⌃⌥⌘P` toggles it on or off anytime) and includes a native SwiftUI Settings window for both Light and Dark Mode:
 
@@ -41,7 +41,7 @@ The extension supports **GNOME Shell 50 on Wayland**, including Ubuntu 26.04. In
 
 ```bash
 sudo apt install gjs gir1.2-atspi-2.0
-gnome-extensions install --force ApplePointer-1.2.0-gnome-shell.zip
+gnome-extensions install --force ApplePointer-1.2.2-gnome-shell.zip
 gnome-extensions enable applepointer@nikolenko.com
 ```
 
@@ -49,13 +49,13 @@ If GNOME has yet to discover the newly installed extension, sign out and back in
 
 ### Windows
 
-Run **ApplePointer-1.2.0-windows-x64-setup.exe** on **Windows 11 x64**, or extract the portable **ApplePointer-1.2.0-windows-x64.zip** and launch **ApplePointer.exe**. The installer runs per user and the packages include the .NET runtime. The public installer is unsigned. Open Settings from the system tray and use **Launch at login** if desired.
+Run **ApplePointer-1.2.2-windows-x64-setup.exe** on **Windows 11 x64**, or extract the portable **ApplePointer-1.2.2-windows-x64.zip** and launch **ApplePointer.exe**. The installer runs per user and the packages include the .NET runtime. The public installer is unsigned. Open Settings from the system tray and use **Launch at login** if desired.
 
 ### macOS
 
 Download the Universal (`arm64` + `x86_64`) DMG or ZIP from [Releases](https://github.com/SergeiNikolenko/ApplePointer/releases/latest) (requires **macOS 14 Sonoma or later**):
 
-1. Open `ApplePointer-1.2.0.dmg` and drag **ApplePointer.app** to `/Applications`.
+1. Open `ApplePointer-1.2.2.dmg` and drag **ApplePointer.app** to `/Applications`.
 2. Because this open-source build is ad-hoc signed rather than Apple notarized, clear the quarantine attribute if macOS blocks the first launch:
 
 ```bash
@@ -66,7 +66,9 @@ xattr -dr com.apple.quarantine /Applications/ApplePointer.app
 
 ## Platform behavior
 
-All three editions support Dot and Arrow, Glass and Classic materials, magnetic control highlights, a text I-beam, idle and typing hide, shake to find, app exclusions and the **Ctrl+Alt+Super/Win+P** toggle (Command on macOS). The visual pointer animates independently of the native click position.
+Windows and GNOME Wayland use an arrow even if you previously selected Dot. On macOS you can still choose either style.
+
+All three editions support Glass and Classic materials, magnetic control highlights, a text I-beam, idle and typing hide, shake to find, app exclusions and the **Ctrl+Alt+Super/Win+P** toggle (Command on macOS). The visual pointer animates independently of the native click position.
 
 - **GNOME Wayland** uses Shell controls and AT-SPI geometry. Applications that expose usable text or control bounds can provide snap targets. Native Wayland editors can hide the pointer while typing when they report focused text edits through accessibility. Resize and other specialized cursors can fall back to the native cursor.
 - **Windows** uses UI Automation for compatible native, browser, and desktop controls, including taskbar targets. Unknown custom cursors and secure or fullscreen surfaces keep their native behavior.

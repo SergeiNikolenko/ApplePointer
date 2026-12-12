@@ -2,15 +2,11 @@
 <schemalist>
   <schema id="com.nikolenko.applepointer" path="/com/nikolenko/applepointer/">
     <key name="enabled" type="b"><default>true</default></key>
-    <key name="style" type="s"><choices><choice value="arrow"/><choice value="dot"/></choices><default>'arrow'</default></key>
     <key name="material" type="s"><choices><choice value="glass"/><choice value="classic"/></choices><default>'glass'</default></key>
     <key name="arrow-size" type="d"><range min="1.0" max="2.0"/><default>1.0</default></key>
-    <key name="dot-size" type="d"><range min="0.5" max="2.0"/><default>1.0</default></key>
-    <key name="dot-opacity" type="d"><range min="0.5" max="1.5"/><default>1.0</default></key>
     <key name="high-contrast" type="b"><default>false</default></key>
     <key name="contrast" type="d"><range min="0.5" max="2.0"/><default>1.0</default></key>
     <key name="specular" type="b"><default>true</default></key>
-    <key name="center-dot" type="b"><default>false</default></key>
     <key name="magnetism" type="b"><default>true</default></key>
     <key name="inertia" type="b"><default>true</default></key>
     <key name="autohide" type="b"><default>true</default></key>

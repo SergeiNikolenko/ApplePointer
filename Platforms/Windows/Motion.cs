@@ -7,7 +7,7 @@ internal enum Kind { Highlight, Beam, Lift, Slider }
 internal enum Glyph { Arrow, Beam, Hand, Cross, Horizontal, Vertical, DiagonalNWSE, DiagonalNESW, Move, Forbidden }
 internal sealed record Target(RectangleF Bounds, Kind Kind);
 internal sealed record Frame(float X, float Y, float Width, float Height, float Radius, float Morph,
-    float Alpha, float Dark, float Scale, Glyph Glyph, bool Dot, Kind? Kind);
+    float Alpha, float Dark, float Scale, Glyph Glyph, Kind? Kind);
 
 internal sealed class Motion
 {
@@ -85,7 +85,7 @@ internal sealed class Motion
         var finding = last < findUntil;
         if (finding)
             target = null;
-        var size = dpi * (settings.Dot ? Math.Clamp(settings.DotSize, 0.5, 2) : Math.Clamp(settings.ArrowSize, 1, 2));
+        var size = dpi * Math.Clamp(settings.ArrowSize, 1, 2);
         var w = 19 * size;
         var h = w;
         var r = w / 2;
@@ -111,6 +111,6 @@ internal sealed class Motion
             Step(x, gx, target is null ? 0.017 : 0.14), Step(y, gy, target is null ? 0.017 : 0.14),
             Step(width, w, 0.175) * scale, Step(height, h, 0.175) * scale, Step(radius, r, 0.175) * scale,
             Step(shape, target is null ? 0 : 1, 0.175), Step(alpha, hidden ? 0 : 1, hidden ? 0.32 : 0.16),
-            Step(luma, dark ? 1 : 0, 0.3), (float)size * scale, glyph, settings.Dot && glyph == Glyph.Arrow, target?.Kind);
+            Step(luma, dark ? 1 : 0, 0.3), (float)size * scale, glyph, target?.Kind);
     }
 }

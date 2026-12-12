@@ -13,15 +13,11 @@ internal sealed class Settings
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
 
     public bool Enabled { get; set; } = true;
-    public bool Dot { get; set; }
     public bool Glass { get; set; } = true;
     public double ArrowSize { get; set; } = 1;
-    public double DotSize { get; set; } = 1;
-    public double DotOpacity { get; set; } = 1;
     public bool HighContrast { get; set; }
     public double Contrast { get; set; } = 1;
     public bool Specular { get; set; } = true;
-    public bool CenterDot { get; set; }
     public bool Magnetism { get; set; } = true;
     public bool Inertia { get; set; } = true;
     public bool Autohide { get; set; } = true;

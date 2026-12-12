@@ -94,17 +94,13 @@ export default class ApplePointerExtension extends Extension {
 
     reload() {
         const settings = this.settings;
-        const style = settings.get_string('style');
         this.config = {
             enabled: settings.get_boolean('enabled'),
-            style,
             material: settings.get_string('material'),
-            size: settings.get_double(style === 'arrow' ? 'arrow-size' : 'dot-size'),
+            size: settings.get_double('arrow-size'),
             contrast: settings.get_double('contrast'),
             specular: settings.get_boolean('specular'),
-            dotOpacity: settings.get_double('dot-opacity'),
             highContrast: settings.get_boolean('high-contrast'),
-            centerDot: settings.get_boolean('center-dot'),
             magnetism: settings.get_boolean('magnetism'),
             inertia: settings.get_boolean('inertia'),
             autohide: settings.get_boolean('autohide'),
@@ -319,7 +315,7 @@ export default class ApplePointerExtension extends Extension {
         const hidden = !pressed && (c.autohide && now - this.lastMove >= c.idle ||
             c.typing && this.lastTyping > -Infinity && now - this.lastTyping >= 0.06);
         this.sampleLuma(x, y, monitor, now);
-        const state = this.motion.frame({target, pressed, hidden, size: c.size, style: c.style,
+        const state = this.motion.frame({target, pressed, hidden, size: c.size,
             dark: this.dark, reduced: c.reduced});
         this.painter.show(state, c, x, y, monitor);
         if (!this.inhibited) {

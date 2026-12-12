@@ -72,6 +72,7 @@ $form.Show()
 [ApplePointerTestDesktop]::SetForegroundWindow($form.Handle) | Out-Null
 
 $application = $null
+$createdSettings = $false
 try {
     $point = $form.PointToScreen([System.Drawing.Point]::new(24, 225))
     if (-not [ApplePointerTestDesktop]::SetCursorPos($point.X, $point.Y)) {
@@ -82,6 +83,11 @@ try {
     Wait-For "Windows interactive mouse available" {
         [ApplePointerTestDesktop]::MouseAvailable()
     } 5
+    $settingsPath = Join-Path $env:LOCALAPPDATA "ApplePointer/settings.json"
+    New-Item -ItemType Directory -Force -Path (Split-Path $settingsPath) | Out-Null
+    '{"Dot":true,"DotSize":0.5,"CenterDot":true,"DotOpacity":0.7,"ArrowSize":1.2,"Contrast":1.3}' |
+        Out-File -FilePath $settingsPath -NoClobber -Encoding utf8
+    $createdSettings = $true
     $application = Start-Process -FilePath (Join-Path $installed "ApplePointer.exe") -PassThru
     Wait-For "Windows tray app initializes" {
         if ($application.HasExited) { throw "ApplePointer exited with $($application.ExitCode)" }
@@ -151,6 +157,13 @@ try {
     }
     [ApplePointerTestDesktop]::PostMessage($script:control, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
     Wait-For "Windows process exits" { $application.HasExited }
+    $saved = Get-Content -Raw $settingsPath | ConvertFrom-Json
+    if ($saved.ArrowSize -ne 1.2 -or $saved.Contrast -ne 1.3 -or $saved.Enabled -ne $false) {
+        throw "Pointer preferences did not survive upgrade"
+    }
+    foreach ($obsolete in "Dot", "DotSize", "DotOpacity", "CenterDot") {
+        if ($saved.PSObject.Properties.Name -contains $obsolete) { throw "Saved obsolete preference $obsolete" }
+    }
     if ($application.ExitCode -ne 0) { throw "ApplePointer exited with $($application.ExitCode)" }
 } catch {
     Write-Host "App window: $script:control; overlay window: $script:overlay"
@@ -167,6 +180,7 @@ try {
         $application.Kill()
         $application.WaitForExit()
     }
+    if ($createdSettings) { Remove-Item -LiteralPath $settingsPath -ErrorAction SilentlyContinue }
     $form.Dispose()
     $uninstall = Join-Path $installed "unins000.exe"
     if (Test-Path $uninstall) {

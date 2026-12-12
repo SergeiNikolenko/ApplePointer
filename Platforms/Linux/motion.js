@@ -82,7 +82,7 @@ export class Motion {
         return {moved: jump || distance > 0, fast: inertia && this.speed > 1000, jump, distance};
     }
 
-    frame({target, pressed, hidden, size, style, dark, reduced}) {
+    frame({target, pressed, hidden, size, dark, reduced}) {
         const x = this.rawX;
         const y = this.rawY;
         const finding = this.time < this.findUntil;
@@ -90,10 +90,9 @@ export class Motion {
             target = null;
         const beam = target?.kind === 'beam';
         const lift = target?.kind === 'lift';
-        const dot = 19 * size;
-        let width = dot;
-        let height = dot;
-        let radius = dot / 2;
+        let width = 19 * size;
+        let height = width;
+        let radius = width / 2;
         let goalX = x;
         let goalY = y;
         if (target) {
@@ -122,7 +121,6 @@ export class Motion {
             morph: step(this.shape, target ? 1 : 0, 0.175),
             alpha: step(this.alpha, hidden ? 0 : 1, hidden ? 0.32 : 0.16),
             dark: step(this.luma, dark ? 1 : 0, 0.3),
-            arrow: style === 'arrow',
             scale,
             beam,
             lift,

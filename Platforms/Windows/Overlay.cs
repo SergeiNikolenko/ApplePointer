@@ -97,12 +97,12 @@ internal sealed class Overlay : NativeWindow, IDisposable
 
     private static Rectangle ComputeInkBounds(Frame frame, Rectangle monitor, float dpi)
     {
-        var hasShape = frame.Dot || frame.Morph >= 0.015f;
+        var hasShape = frame.Morph >= 0.015f;
         var left = hasShape ? frame.X - frame.Width / 2 : frame.X;
         var right = hasShape ? frame.X + frame.Width / 2 : frame.X;
         var top = hasShape ? frame.Y - frame.Height / 2 : frame.Y;
         var bottom = hasShape ? frame.Y + frame.Height / 2 : frame.Y;
-        if (!frame.Dot && frame.Morph < 0.985f)
+        if (frame.Morph < 0.985f)
         {
             var anchored = frame.Glyph is Glyph.Arrow or Glyph.Hand;
             if (anchored)
@@ -180,7 +180,7 @@ internal sealed class Overlay : NativeWindow, IDisposable
         var contrast = settings.HighContrast || SystemInformation.HighContrast;
         var tint = contrast ? (frame.Dark < 0.5 ? 0 : 1) : 0.08 + 0.87 * frame.Dark;
         var edge = 1 - tint;
-        var shapeAlpha = frame.Alpha * (frame.Dot ? 1 : frame.Morph);
+        var shapeAlpha = frame.Alpha * frame.Morph;
         var glyphAlpha = frame.Alpha * (1 - frame.Morph);
         if (shapeAlpha > 0.003)
         {
@@ -190,8 +190,6 @@ internal sealed class Overlay : NativeWindow, IDisposable
             var fill = frame.Kind == Kind.Beam ? 0.90 : frame.Morph > 0.5
                 ? (settings.Glass ? 0.25 : 0.33)
                 : (settings.Glass ? 0.66 : 0.78);
-            if (frame.Dot && frame.Morph < 0.5)
-                fill *= settings.DotOpacity;
             using var material = new SolidBrush(Gray(tint,
                 Math.Min(1, fill * settings.Contrast * (contrast ? 1.35 : 1)) * shapeAlpha));
             graphics.FillPath(material, shape);
@@ -216,16 +214,10 @@ internal sealed class Overlay : NativeWindow, IDisposable
             using var stroke = new Pen(Gray(edge, shapeAlpha * (contrast ? 1 : frame.Morph > 0.5 ? 0.42 : 0.86)),
                 (frame.Kind == Kind.Lift ? 1.6f : 1) * dpi);
             graphics.DrawPath(stroke, shape);
-            if (frame.Dot && settings.CenterDot && frame.Morph < 0.75)
-            {
-                using var center = new SolidBrush(Gray(edge, shapeAlpha * (1 - frame.Morph)));
-                var dot = 2.8f * frame.Scale;
-                graphics.FillEllipse(center, frame.X - dot / 2, frame.Y - dot / 2, dot, dot);
-            }
             if (frame.Kind == Kind.Slider && frame.Morph > 0.5f)
                 PaintChevrons(graphics, frame, Gray(tint, shapeAlpha * 0.9), dpi);
         }
-        if (!frame.Dot && glyphAlpha > 0.003)
+        if (glyphAlpha > 0.003)
             PaintGlyph(graphics, frame, monitor, tint, edge, glyphAlpha);
     }
 

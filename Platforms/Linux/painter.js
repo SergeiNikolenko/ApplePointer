@@ -33,14 +33,14 @@ export class Painter {
     }
 
     show(state, config, rawX, rawY, monitor) {
-        const pad = 4 + (state.arrow ? 21 * config.size * state.scale : 0);
+        const pad = 4 + 21 * config.size * state.scale;
         const left = Math.floor(state.x - state.w / 2 - pad);
         const top = Math.floor(state.y - state.h / 2 - pad);
         const width = Math.ceil(state.x + state.w / 2 + pad) - left;
         const height = Math.ceil(state.y + state.h / 2 + pad) - top;
-        const halfWidth = state.arrow && state.morph < 0.015 ? 0 : state.w / 2;
-        const halfHeight = state.arrow && state.morph < 0.015 ? 0 : state.h / 2;
-        const arrowSize = state.arrow && state.morph < 0.985 ? config.size * state.scale : 0;
+        const halfWidth = state.morph < 0.015 ? 0 : state.w / 2;
+        const halfHeight = state.morph < 0.015 ? 0 : state.h / 2;
+        const arrowSize = state.morph < 0.985 ? config.size * state.scale : 0;
         const flipX = state.x + 16 * arrowSize >= monitor.x + monitor.w ? -1 : 1;
         const flipY = state.y + 20 * arrowSize >= monitor.y + monitor.h ? -1 : 1;
         const inkLeft = state.x - Math.max(halfWidth, flipX < 0 ? 16 * arrowSize : 0);
@@ -73,14 +73,12 @@ export class Painter {
             const glass = c.material === 'glass';
             const tint = c.highContrast ? (s.dark < 0.5 ? 0 : 1) : 0.08 + 0.87 * s.dark;
             const edge = 1 - tint;
-            const shapeAlpha = s.alpha * (s.arrow ? s.morph : 1);
+            const shapeAlpha = s.alpha * s.morph;
             const arrowAlpha = s.alpha * (1 - s.morph);
             cr.setLineJoin(Cairo.LineJoin.ROUND);
             if (shapeAlpha > 0.003) {
                 rounded(cr, s.x - s.w / 2, s.y - s.h / 2, s.w, s.h, s.radius);
-                let fill = s.beam ? 0.90 : s.morph > 0.5 ? (glass ? 0.25 : 0.33) : (glass ? 0.66 : 0.78);
-                if (!s.arrow && s.morph < 0.5)
-                    fill *= c.dotOpacity;
+                const fill = s.beam ? 0.90 : s.morph > 0.5 ? (glass ? 0.25 : 0.33) : (glass ? 0.66 : 0.78);
                 cr.setSourceRGBA(tint, tint, tint,
                     Math.min(1, fill * c.contrast * (c.highContrast ? 1.35 : 1)) * shapeAlpha);
                 cr.fillPreserve();
@@ -95,15 +93,10 @@ export class Painter {
                 cr.setSourceRGBA(edge, edge, edge, shapeAlpha * (c.highContrast ? 1 : s.morph > 0.5 ? 0.42 : 0.86));
                 cr.setLineWidth(s.lift ? 1.6 : 1);
                 cr.stroke();
-                if (c.centerDot && !s.arrow && s.morph < 0.75) {
-                    cr.arc(s.x, s.y, 1.5 * c.size, 0, 2 * Math.PI);
-                    cr.setSourceRGBA(edge, edge, edge, shapeAlpha * (1 - s.morph));
-                    cr.fill();
-                }
                 if (s.slider && s.morph > 0.5)
                     this.chevrons(cr, s, tint, shapeAlpha);
             }
-            if (s.arrow && arrowAlpha > 0.003) {
+            if (arrowAlpha > 0.003) {
                 arrow(cr, s.x, s.y, c.size * s.scale * s.flipX, c.size * s.scale * s.flipY);
                 cr.setSourceRGBA(tint, tint, tint, arrowAlpha * 0.95);
                 cr.fillPreserve();
