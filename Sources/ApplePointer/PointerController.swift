@@ -631,6 +631,9 @@ final class PointerController: ObservableObject {
                 } else if !pressed && enabled && magnetism && !self.isScreenshotCaptureActive {
                     self.hitTester.invalidateSpatialCache()
                     self.hitTester.probe(at: point)
+                    if self.hitTester.isLastHitInDynamic3DViewport {
+                        self.scheduleDynamic3DFollowUpProbes(at: point)
+                    }
                 }
             },
             onScroll: { [weak self] uptime, isTrackpad in
@@ -812,7 +815,7 @@ final class PointerController: ObservableObject {
 
     private func scheduleDynamic3DFollowUpProbes(at point: CGPoint) {
         cancelDynamic3DFollowUpProbes()
-        let delays: [TimeInterval] = [0.025, 0.065, 0.15]
+        let delays: [TimeInterval] = [0.025, 0.065, 0.14, 0.26, 0.42]
         for delay in delays {
             let item = DispatchWorkItem { [weak self] in
                 guard let self else { return }

@@ -31,9 +31,38 @@ public struct MolecularSilhouette: Equatable, Sendable {
             }
             rings.append(points)
         }
-        guard (1...420).contains(bounds.width), (1...420).contains(bounds.height) else { return nil }
+        guard (1...640).contains(bounds.width), (1...640).contains(bounds.height) else { return nil }
         self.rings = rings
         self.bounds = bounds
+    }
+
+    public init?(polygon: [CGPoint]) {
+        guard polygon.count >= 3 else { return nil }
+        var bounds = CGRect.null
+        for point in polygon {
+            guard point.x.isFinite, point.y.isFinite else { return nil }
+            bounds = bounds.union(CGRect(origin: point, size: .zero))
+        }
+        guard (1...640).contains(bounds.width), (1...640).contains(bounds.height) else { return nil }
+        self.rings = [polygon]
+        self.bounds = bounds
+    }
+
+    public init?(circleCenter: CGPoint, radius: CGFloat, segments: Int = 20) {
+        guard circleCenter.x.isFinite, circleCenter.y.isFinite, radius >= 2.0, radius <= 320.0 else {
+            return nil
+        }
+        let count = max(12, segments)
+        var pts: [CGPoint] = []
+        pts.reserveCapacity(count)
+        for i in 0..<count {
+            let angle = (CGFloat(i) / CGFloat(count)) * (.pi * 2.0)
+            pts.append(CGPoint(
+                x: circleCenter.x + cos(angle) * radius,
+                y: circleCenter.y + sin(angle) * radius
+            ))
+        }
+        self.init(polygon: pts)
     }
 
     public func layerPath() -> CGPath {
@@ -106,16 +135,26 @@ extension Burette3DTargetParser {
     static let silhouettePrefix = "buret-pt-v3-"
 
     static func parseSilhouette(_ token: String, host: CGRect, point: CGPoint) -> HitTarget? {
-        guard token.utf8.count <= 4700 else { return nil }
+        guard token.utf8.count <= 8192 else { return nil }
         let fields = token.dropFirst(silhouettePrefix.count).split(
             separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
         guard fields.count == 2, (1...16).contains(fields[0].utf8.count),
             let silhouette = MolecularSilhouette(payload: fields[1], host: host),
-            silhouette.accepts(point, tolerance: 2)
+            silhouette.accepts(point, tolerance: 8)
         else { return nil }
+        let minDim = min(silhouette.bounds.width, silhouette.bounds.height)
+        let maxDim = max(silhouette.bounds.width, silhouette.bounds.height)
+        let largeDamp: CGFloat = maxDim > 140 ? max(0.35, 140.0 / maxDim) : 1.0
+        let maxSlip = min(4.2, max(1.6, minDim * 0.12)) * largeDamp
         return HitTarget(
-            id: "burette-3d-\(fields[0])", rect: silhouette.bounds, cornerRadius: 0,
-            kind: .highlight, slipX: 0, slipY: 0, maxSlipPoints: 0,
+            id: "burette-3d-\(fields[0])",
+            rect: silhouette.bounds,
+            regionRect: silhouette.bounds.insetBy(dx: -10, dy: -10),
+            cornerRadius: min(minDim * 0.5, 14),
+            kind: .highlight,
+            slipX: 0.048 * largeDamp,
+            slipY: 0.048 * largeDamp,
+            maxSlipPoints: maxSlip,
             overlayEffectStyle: .none, silhouette: silhouette, suppressOutline: true
         )
     }

@@ -105,9 +105,50 @@ struct MolecularSilhouetteTests {
 
         let legacyJSON = Data("{\"enabled\":true,\"pointerShapeStyle\":\"ipadDot\"}".utf8)
         let decoded = try JSONDecoder().decode(PointerConfiguration.self, from: legacyJSON)
-        #expect(decoded.molecularSnapStyle == .focusVeil)
+        #expect(decoded.molecularSnapStyle == .softContour)
+        #expect(decoded.molecularConformity == PointerConfiguration.defaultMolecularConformity)
         #expect(decoded.molecularMiniDotEnabled == true)
         #expect(decoded.molecularMiniDotThreshold == PointerConfiguration.defaultMolecularMiniDotThreshold)
+    }
+
+    @Test func relaxedLiquidGlassMapAndAntiFlickerGrace() throws {
+        let point = CGPoint(x: -650, y: 110)
+        let target = try #require(Burette3DTargetParser.parse(token: shape, hostFrame: host, point: point))
+        let sil = try #require(target.silhouette)
+        #expect(target.slipX > 0 && target.slipY > 0 && target.maxSlipPoints > 0)
+
+        let relaxed = try #require(MolecularGlassMap.make(for: sil, conformity: 0.55))
+        let tight = try #require(MolecularGlassMap.make(for: sil, conformity: 1.00))
+        #expect(relaxed.expandedBounds.width > tight.expandedBounds.width)
+        #expect(relaxed.mask.width == relaxed.refraction.width && relaxed.mask.height == relaxed.refraction.height)
+        #expect(relaxed.reflection.width == relaxed.mask.width && relaxed.reflection.height == relaxed.mask.height)
+        #expect(relaxed.depth > 0 && relaxed.bevel > 0)
+
+        let engine = PointerEngine(initialPosition: point, timestamp: 1.0)
+        engine.updateHitTarget(target, at: 1.0)
+        for i in 1...15 {
+            _ = engine.step(dt: 1.0 / 60, timestamp: 1.0 + Double(i) / 60)
+        }
+        engine.updatePointerPosition(CGPoint(x: -644, y: 112), timestamp: 1.30)
+        let slipped = engine.step(dt: 1.0 / 60, timestamp: 1.32)
+        #expect(hypot(slipped.molecular?.slipOffset.x ?? 0, slipped.molecular?.slipOffset.y ?? 0) > 0.05)
+
+        engine.updateHitTarget(nil, at: 1.33)
+        let held = engine.step(dt: 1.0 / 60, timestamp: 1.36)
+        #expect(held.isSnapped && held.silhouette == sil)
+
+        let released = engine.step(dt: 1.0 / 60, timestamp: 1.46)
+        #expect(!released.isSnapped)
+    }
+
+    @Test func v2FallbackProducesMolecularSilhouette() throws {
+        let polygonClass = Burette3DTargetParser.tokenPrefix + "lig1-p-1000-1000-2000-1000-2000-2000-1000-2000"
+        let point = CGPoint(x: -650, y: 125)
+        let target = try #require(Burette3DTargetParser.parse(token: polygonClass, hostFrame: host, point: point))
+        #expect(target.silhouette != nil)
+        let circleClass = Burette3DTargetParser.tokenPrefix + "atom1-c-1000-1000-1200-1200"
+        let atomTarget = try #require(Burette3DTargetParser.parse(token: circleClass, hostFrame: host, point: CGPoint(x: -690, y: 105)))
+        #expect(atomTarget.silhouette != nil)
     }
 
     @Test func renderedProteinFragmentAndDrag() throws {
