@@ -189,6 +189,7 @@ final class OverlayWindowController {
             material.actions = Self.disabledLayerActions
 
             let organicMask = CAShapeLayer()
+            organicMask.fillRule = .evenOdd
             organicMask.fillColor = NSColor.white.cgColor
             organicMask.contentsScale = screen.backingScaleFactor
             organicMask.actions = Self.disabledLayerActions
@@ -758,7 +759,7 @@ final class OverlayWindowController {
 
                 materialContainerLayer.bounds = bounds
                 materialContainerLayer.position = mid
-                let contour = hasOrganicContour ? organicRadii.map { Self.makeSmoothOrganicPath(radii: $0, center: mid) } : nil
+                let contour = state.silhouette?.layerPath() ?? organicRadii.map { Self.makeSmoothOrganicPath(radii: $0, center: mid) }
                 let hasLens = glass.update(state, container: pointerContainerLayer, radius: clampedCornerRadius,
                                            contour: contour,
                                            protected: isProtectedBackdrop)

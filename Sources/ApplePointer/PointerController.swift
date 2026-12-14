@@ -311,7 +311,7 @@ final class PointerController: ObservableObject {
             self.handleSpaceOrMissionControlWake(at: ProcessInfo.processInfo.systemUptime)
         }
 
-        hitTester.onResult = { [weak self] target in
+        hitTester.onResult = { [weak self] target, enteredViewportAt in
             guard let self else { return }
             let uptime = ProcessInfo.processInfo.systemUptime
             self.engineLock.lock()
@@ -320,6 +320,9 @@ final class PointerController: ObservableObject {
             self.lastHitTargetIsNotificationCenter = target?.id.hasPrefix("nc-") ?? false
             self.engineLock.unlock()
             DispatchQueue.main.async { [weak self] in
+                if let enteredViewportAt, self?.hitTester.isLastHitInDynamic3DViewport == true {
+                    self?.scheduleDynamic3DFollowUpProbes(at: enteredViewportAt)
+                }
                 self?.wakeRenderLoop()
             }
         }
@@ -809,7 +812,7 @@ final class PointerController: ObservableObject {
 
     private func scheduleDynamic3DFollowUpProbes(at point: CGPoint) {
         cancelDynamic3DFollowUpProbes()
-        let delays: [TimeInterval] = [0.045, 0.115]
+        let delays: [TimeInterval] = [0.025, 0.065, 0.15]
         for delay in delays {
             let item = DispatchWorkItem { [weak self] in
                 guard let self else { return }

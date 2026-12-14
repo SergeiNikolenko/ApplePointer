@@ -397,6 +397,7 @@ public struct HitTarget: Equatable, Sendable {
     public let overlayEffectStyle: OverlayEffectStyle
     public let accessoryKind: PointerAccessoryKind
     public let perspectiveTiltY: CGFloat
+    public let silhouette: MolecularSilhouette?
     public let organicContour: OrganicContour?
     public let suppressOutline: Bool
 
@@ -417,6 +418,7 @@ public struct HitTarget: Equatable, Sendable {
         accessoryKind: PointerAccessoryKind = .none,
         perspectiveTiltY: CGFloat = 0.0,
         organicContour: OrganicContour? = nil,
+        silhouette: MolecularSilhouette? = nil,
         suppressOutline: Bool = false
     ) {
         self.id = id
@@ -434,6 +436,7 @@ public struct HitTarget: Equatable, Sendable {
         self.overlayEffectStyle = overlayEffectStyle
         self.accessoryKind = accessoryKind
         self.perspectiveTiltY = perspectiveTiltY
+        self.silhouette = silhouette
         self.organicContour = organicContour
         self.suppressOutline = suppressOutline
     }
@@ -472,21 +475,24 @@ public enum Burette3DTargetParser {
     public static let legacyTokenPrefix = "buret-pt-v1-"
 
     public static func isToken(_ className: String) -> Bool {
-        className.hasPrefix(tokenPrefix) || className.hasPrefix(legacyTokenPrefix)
+        className.hasPrefix(silhouettePrefix) || className.hasPrefix(tokenPrefix) || className.hasPrefix(legacyTokenPrefix)
     }
 
     public static func parse(token: String, hostFrame: CGRect, point: CGPoint) -> HitTarget? {
+        guard hostFrame.width >= 40.0, hostFrame.height >= 40.0,
+              hostFrame.minX.isFinite, hostFrame.minY.isFinite,
+              hostFrame.width.isFinite, hostFrame.height.isFinite else {
+            return nil
+        }
+        if token.hasPrefix(silhouettePrefix) {
+            return parseSilhouette(token, host: hostFrame, point: point)
+        }
         let payload: Substring
         if token.hasPrefix(tokenPrefix) {
             payload = token.dropFirst(tokenPrefix.count)
         } else if token.hasPrefix(legacyTokenPrefix) {
             payload = token.dropFirst(legacyTokenPrefix.count)
         } else {
-            return nil
-        }
-        guard hostFrame.width >= 40.0, hostFrame.height >= 40.0,
-              hostFrame.minX.isFinite, hostFrame.minY.isFinite,
-              hostFrame.width.isFinite, hostFrame.height.isFinite else {
             return nil
         }
         let parts = payload.split(separator: "-", omittingEmptySubsequences: false)
@@ -680,6 +686,7 @@ public struct PointerRenderState: Equatable, Sendable {
     public let innerPointerOffset: CGPoint
     public let innerPointerAlpha: CGFloat
     public let suppressSnappedOutline: Bool
+    public let silhouette: MolecularSilhouette?
     public let organicContourRadii: [CGFloat]?
 
     public init(
@@ -724,6 +731,7 @@ public struct PointerRenderState: Equatable, Sendable {
         innerPointerOffset: CGPoint = .zero,
         innerPointerAlpha: CGFloat = 0.0,
         suppressSnappedOutline: Bool = false,
+        silhouette: MolecularSilhouette? = nil,
         organicContourRadii: [CGFloat]? = nil
     ) {
         self.center = center
@@ -767,6 +775,7 @@ public struct PointerRenderState: Equatable, Sendable {
         self.innerPointerOffset = innerPointerOffset
         self.innerPointerAlpha = innerPointerAlpha
         self.suppressSnappedOutline = suppressSnappedOutline
+        self.silhouette = silhouette
         self.organicContourRadii = organicContourRadii
     }
 }

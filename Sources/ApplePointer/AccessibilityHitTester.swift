@@ -38,7 +38,7 @@ final class AccessibilityHitTester: @unchecked Sendable {
     private var stageManagerCards: [StageManagerCardWindow] = []
     private var screenQuartzRects: [CGRect] = []
 
-    var onResult: (@Sendable (HitTarget?) -> Void)?
+    var onResult: (@Sendable (HitTarget?, CGPoint?) -> Void)?
 
     private static let semanticInteractiveRoles: Set<String> = [
         "AXButton",
@@ -443,7 +443,7 @@ final class AccessibilityHitTester: @unchecked Sendable {
                 }
                 fflush(stderr)
             }
-            onResult?(target)
+            onResult?(target, inDynamic3D && !prevWasDynamic3D ? point : nil)
         }
     }
 

@@ -137,10 +137,8 @@ public final class PointerEngine: @unchecked Sendable {
             lastInputWasTrackpad = isTrackpad
         }
 
-        if isPressed,
-           let target = currentTarget,
-           target.id.hasPrefix("burette-3d-"),
-           dist > 1.5 {
+        if let target = currentTarget, target.id.hasPrefix("burette-3d-"),
+           (isPressed && dist > 1.5) || target.silhouette?.accepts(point, tolerance: 3) == false {
             currentTarget = nil
             lastTargetID = nil
             recenterShiftX.reset(to: 0.0)
@@ -339,7 +337,8 @@ public final class PointerEngine: @unchecked Sendable {
             }
         }
 
-        if target?.id != lastTargetID {
+        if target?.silhouette?.accepts(modelCursorPosition, tolerance: 3) == false { return }
+        if target?.id != lastTargetID || target?.silhouette != currentTarget?.silhouette {
             lastTargetID = target?.id
             recenterShiftX.reset(to: 0.0)
             recenterShiftY.reset(to: 0.0)
@@ -771,6 +770,16 @@ public final class PointerEngine: @unchecked Sendable {
         height.step(to: Double(targetRect.height), dt: dt, parameters: ApplePointerConstants.Springs.standardShape)
         cornerRadius.step(to: Double(targetCornerRadius), dt: dt, parameters: ApplePointerConstants.Springs.standardShape)
 
+        let silhouette = isSnapped && !isBeam ? activeTarget?.silhouette : nil
+        if silhouette != nil || lastSteppedState?.silhouette != nil {
+            posX.reset(to: targetRect.midX)
+            posY.reset(to: targetRect.midY)
+            width.reset(to: targetRect.width)
+            height.reset(to: targetRect.height)
+            cornerRadius.reset(to: targetCornerRadius)
+            contourBlend.reset(to: 0)
+        }
+
         let onDock = isSnapped && activeTarget?.isDockItem == true
         let targetArrowBlend: Double = (!onDock && configuration.pointerShapeStyle == .appleMouse && !isBeam && !isResizing && !isCrosshair && !isSpecialCursor) ? 1.0 : 0.0
         highlightBlend.step(to: isSnapped && !isBeam ? 1.0 : 0.0, dt: dt, parameters: ApplePointerConstants.Springs.standardShape)
@@ -1071,10 +1080,10 @@ public final class PointerEngine: @unchecked Sendable {
             highlightBlend: max(0, min(1, CGFloat(highlightBlend.value))),
             size: CGSize(width: max(1.0, width.value), height: max(1.0, height.value)),
             cornerRadius: max(0.0, CGFloat(cornerRadius.value)),
-            totalScale: totalScale,
+            totalScale: silhouette == nil ? totalScale : 1,
             intensity: max(0.0, min(1.0, CGFloat(intensity.value))),
             opacity: max(0.0, min(1.0, CGFloat(autohideOpacity.value))),
-            blurRadius: max(0.0, CGFloat(blurRadius.value)),
+            blurRadius: silhouette == nil ? max(0.0, CGFloat(blurRadius.value)) : 0,
             colorMatrix: blendedMatrix,
             isDarkBackground: effectiveDarkBackground,
             lumaMix: max(0.0, min(1.0, CGFloat(lumaMix.value))),
@@ -1091,23 +1100,24 @@ public final class PointerEngine: @unchecked Sendable {
             specialCursorBlend: clampedSpecialBlend,
             accessoryKind: effectiveAccessoryKind,
             accessoryBlend: clampedAccessoryBlend,
-            elasticScaleX: max(0.88, min(1.14, CGFloat(elasticScaleX.value))),
-            elasticScaleY: max(0.88, min(1.14, CGFloat(elasticScaleY.value))),
-            specularAlpha: max(0.0, CGFloat(specularOpacity.value)),
+            elasticScaleX: silhouette == nil ? max(0.88, min(1.14, CGFloat(elasticScaleX.value))) : 1,
+            elasticScaleY: silhouette == nil ? max(0.88, min(1.14, CGFloat(elasticScaleY.value))) : 1,
+            specularAlpha: silhouette == nil ? max(0.0, CGFloat(specularOpacity.value)) : 0,
             specularScale: targetSpecularScale,
             specularOffset: specOffset,
             rimSpecularAlpha: rimSpecularAlpha,
             rimLightDirection: rimLightDirection,
-            liftShadowAlpha: max(0.0, min(0.5, CGFloat(liftShadowAlpha.value))),
+            liftShadowAlpha: silhouette == nil ? max(0.0, min(0.5, CGFloat(liftShadowAlpha.value))) : 0,
             isSnapped: isSnapped,
             isBeam: isBeam,
             isCrosshair: isCrosshair,
             showCenterDot: configuration.showCenterDot && !isSnapped && !isResizing && !isCrosshair && !isSpecialCursor && configuration.pointerShapeStyle == .ipadDot,
             dotVividnessBoost: dotVividnessBoost,
-            perspectiveTiltY: CGFloat(perspectiveTiltYSpring.value),
+            perspectiveTiltY: silhouette == nil ? CGFloat(perspectiveTiltYSpring.value) : 0,
             innerPointerOffset: specOffset,
             innerPointerAlpha: clampedInnerPointerAlpha,
             suppressSnappedOutline: suppressSnappedOutline,
+            silhouette: silhouette,
             organicContourRadii: organicContourRadii
         )
 
@@ -1166,6 +1176,7 @@ public final class PointerEngine: @unchecked Sendable {
             && a.accessoryKind == b.accessoryKind
             && a.showCenterDot == b.showCenterDot
             && a.suppressSnappedOutline == b.suppressSnappedOutline
+            && a.silhouette == b.silhouette
             && Self.contoursEffectivelyEqual(a.organicContourRadii, b.organicContourRadii)
     }
 
