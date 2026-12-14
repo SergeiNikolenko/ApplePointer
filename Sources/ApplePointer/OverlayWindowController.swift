@@ -46,6 +46,279 @@ final class LumaBridge: NSObject, CALayerDelegate, @unchecked Sendable {
 @MainActor
 final class OverlayWindowController {
     @MainActor
+    private final class MolecularGlassGroup {
+        let container = CALayer()
+        private let silhouetteClipLayer = CALayer()
+        private let silhouetteMaskLayer = CAShapeLayer()
+        private let radialClipLayer = CALayer()
+        private let radialGradientLayer = CAGradientLayer()
+        private let backdropLayer: CALayer?
+        private let fallbackTintLayer = CALayer()
+        private let rimRadialClipLayer = CALayer()
+        private let rimRadialMaskLayer = CAGradientLayer()
+        private let rimGradientLayer = CAGradientLayer()
+        private let rimStrokeLayer = CAShapeLayer()
+
+        private var lastSilhouette: MolecularSilhouette?
+        private var lastSmoothed: Bool = false
+        private var lastMatrix: PointerColorMatrix?
+
+        private static let actions: [String: CAAction] = [
+            "position": NSNull(),
+            "bounds": NSNull(),
+            "frame": NSNull(),
+            "transform": NSNull(),
+            "opacity": NSNull(),
+            "hidden": NSNull(),
+            "path": NSNull(),
+            "colors": NSNull(),
+            "locations": NSNull(),
+            "startPoint": NSNull(),
+            "endPoint": NSNull(),
+            "backgroundColor": NSNull(),
+            "strokeColor": NSNull(),
+            "lineWidth": NSNull()
+        ]
+
+        init(parent: CALayer, scale: CGFloat, zPosition: CGFloat) {
+            container.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+            container.zPosition = zPosition
+            container.isHidden = true
+            container.actions = Self.actions
+
+            silhouetteClipLayer.actions = Self.actions
+            silhouetteMaskLayer.fillRule = .evenOdd
+            silhouetteMaskLayer.fillColor = NSColor.white.cgColor
+            silhouetteMaskLayer.contentsScale = scale
+            silhouetteMaskLayer.actions = Self.actions
+            silhouetteClipLayer.mask = silhouetteMaskLayer
+
+            radialClipLayer.actions = Self.actions
+            radialGradientLayer.type = .radial
+            radialGradientLayer.contentsScale = scale
+            radialGradientLayer.actions = Self.actions
+            radialClipLayer.mask = radialGradientLayer
+
+            let filterCls = NSClassFromString("CAFilter") as? NSObject.Type
+            let filterSel = NSSelectorFromString("filterWithType:")
+            let cmFilter = filterCls?.perform(filterSel, with: "colorMatrix")?.takeUnretainedValue() as? NSObject
+            cmFilter?.setValue("colorMatrix", forKey: "name")
+
+            if let backdropCls = NSClassFromString("CABackdropLayer") as? CALayer.Type {
+                let bLayer = backdropCls.init()
+                bLayer.setValue(true, forKey: "windowServerAware")
+                bLayer.setValue(true, forKey: "allowsInPlaceFiltering")
+                bLayer.setValue(true, forKey: "disableFilterCache")
+                bLayer.setValue(true, forKey: "enabled")
+                bLayer.setValue(1.0, forKey: "scale")
+                bLayer.setValue("ApplePointerMolecularBackdrop", forKey: "groupName")
+                bLayer.setValue("hostingNamespacedContext", forKey: "groupNamespace")
+                bLayer.setValue(false, forKey: "usesGlobalGroupNamespace")
+                bLayer.setValue(false, forKey: "tracksLuma")
+                bLayer.contentsScale = scale
+                bLayer.actions = Self.actions
+                if let cmFilter {
+                    bLayer.setValue([cmFilter], forKey: "filters")
+                }
+                radialClipLayer.addSublayer(bLayer)
+                backdropLayer = bLayer
+            } else {
+                backdropLayer = nil
+            }
+
+            fallbackTintLayer.isHidden = true
+            fallbackTintLayer.actions = Self.actions
+            radialClipLayer.addSublayer(fallbackTintLayer)
+
+            silhouetteClipLayer.addSublayer(radialClipLayer)
+            container.addSublayer(silhouetteClipLayer)
+
+            rimRadialClipLayer.actions = Self.actions
+            rimRadialMaskLayer.type = .radial
+            rimRadialMaskLayer.contentsScale = scale
+            rimRadialMaskLayer.actions = Self.actions
+            rimRadialClipLayer.mask = rimRadialMaskLayer
+
+            rimGradientLayer.type = .conic
+            rimGradientLayer.startPoint = CGPoint(x: 0.5, y: 0.5)
+            rimGradientLayer.colors = [1.0, 0.78, 0.28, 0.08, 0.18, 0.58, 0.18, 0.08, 0.28, 0.78, 1.0].map {
+                NSColor.white.withAlphaComponent($0).cgColor
+            }
+            rimGradientLayer.locations = [0, 0.065, 0.15, 0.25, 0.36, 0.5, 0.64, 0.75, 0.85, 0.935, 1]
+            rimGradientLayer.contentsScale = scale
+            rimGradientLayer.actions = Self.actions
+
+            rimStrokeLayer.fillColor = nil
+            rimStrokeLayer.strokeColor = NSColor.white.cgColor
+            rimStrokeLayer.lineWidth = 1.35
+            rimStrokeLayer.lineJoin = .round
+            rimStrokeLayer.lineCap = .round
+            rimStrokeLayer.contentsScale = scale
+            rimStrokeLayer.actions = Self.actions
+            rimGradientLayer.mask = rimStrokeLayer
+
+            rimRadialClipLayer.addSublayer(rimGradientLayer)
+            container.addSublayer(rimRadialClipLayer)
+            parent.addSublayer(container)
+        }
+
+        func hide() {
+            if !container.isHidden {
+                container.isHidden = true
+            }
+        }
+
+        func update(
+            silhouette: MolecularSilhouette,
+            style: MolecularSnapStyle,
+            progress: CGFloat,
+            alphaMultiplier: CGFloat,
+            focusPoint: CGPoint,
+            isLargeSurface: Bool,
+            dotDiameter: CGFloat,
+            state: PointerRenderState,
+            intensity: CGFloat,
+            rimOpacity: CGFloat,
+            screenFrame: CGRect,
+            primaryHeight: CGFloat,
+            isProtectedBackdrop: Bool
+        ) {
+            let effectiveAlpha = state.opacity * alphaMultiplier
+            guard effectiveAlpha > 0.005, progress > 0.005 else {
+                hide()
+                return
+            }
+            if container.isHidden {
+                container.isHidden = false
+            }
+
+            let bounds = CGRect(origin: .zero, size: silhouette.bounds.size)
+            let w = max(1.0, bounds.width)
+            let h = max(1.0, bounds.height)
+            let localMid = CGPoint(
+                x: silhouette.bounds.midX - screenFrame.origin.x,
+                y: (primaryHeight - silhouette.bounds.midY) - screenFrame.origin.y
+            )
+            container.bounds = bounds
+            container.position = localMid
+            container.opacity = Float(effectiveAlpha)
+
+            let useSmoothed = (style == .softContour)
+            if lastSilhouette != silhouette || lastSmoothed != useSmoothed {
+                let path = useSmoothed ? silhouette.smoothedLayerPath(iterations: 2) : silhouette.layerPath()
+                silhouetteMaskLayer.path = path
+                rimStrokeLayer.path = path
+                lastSilhouette = silhouette
+                lastSmoothed = useSmoothed
+            }
+
+            silhouetteClipLayer.frame = bounds
+            silhouetteMaskLayer.frame = bounds
+            radialClipLayer.frame = bounds
+            radialGradientLayer.frame = bounds
+            radialClipLayer.opacity = Float(intensity)
+
+            let lx = focusPoint.x - silhouette.bounds.minX
+            let ly = silhouette.bounds.maxY - focusPoint.y
+            let startPt = CGPoint(x: lx / w, y: ly / h)
+            let m = max(0.0, min(1.0, progress))
+            let smoothM = m * m * (3.0 - 2.0 * m)
+            let maxDist = silhouette.maxRadius(from: focusPoint) + 14.0
+            let dotR = max(6.0, dotDiameter * 0.55)
+
+            let outerRadius: CGFloat
+            let colors: [CGColor]
+            let locations: [NSNumber]
+            switch style {
+            case .localDrop:
+                let targetR: CGFloat = isLargeSurface ? 66.0 : 48.0
+                outerRadius = dotR + (targetR - dotR) * smoothM
+                colors = [
+                    NSColor(white: 1, alpha: 1.0).cgColor,
+                    NSColor(white: 1, alpha: 0.90).cgColor,
+                    NSColor(white: 1, alpha: 0.42).cgColor,
+                    NSColor(white: 1, alpha: 0.0).cgColor
+                ]
+                locations = [0.0, 0.40, 0.76, 1.0]
+
+            case .focusVeil:
+                let focusR: CGFloat = isLargeSurface ? 62.0 : 44.0
+                let reachR = dotR + (maxDist - dotR) * smoothM
+                outerRadius = max(reachR, focusR)
+                let veil: CGFloat = (isLargeSurface ? 0.24 : 0.34) * smoothM
+                let fStop = max(0.18, min(0.82, focusR / max(1.0, outerRadius)))
+                let rStop = max(fStop + 0.05, min(0.98, reachR / max(1.0, outerRadius)))
+                colors = [
+                    NSColor(white: 1, alpha: 1.0).cgColor,
+                    NSColor(white: 1, alpha: 0.84).cgColor,
+                    NSColor(white: 1, alpha: veil).cgColor,
+                    NSColor(white: 1, alpha: veil).cgColor,
+                    NSColor(white: 1, alpha: 0.0).cgColor
+                ]
+                locations = [
+                    0.0,
+                    NSNumber(value: Double(fStop * 0.48)),
+                    NSNumber(value: Double(fStop)),
+                    NSNumber(value: Double(rStop)),
+                    1.0
+                ]
+
+            case .softContour, .smoothFull:
+                outerRadius = dotR + (maxDist - dotR) * smoothM
+                let settled = m >= 0.98
+                let coreStop: Double = settled ? 0.99 : 0.78
+                let edgeAlpha: CGFloat = settled ? 1.0 : 0.0
+                colors = [
+                    NSColor(white: 1, alpha: 1.0).cgColor,
+                    NSColor(white: 1, alpha: 1.0).cgColor,
+                    NSColor(white: 1, alpha: edgeAlpha).cgColor
+                ]
+                locations = [0.0, NSNumber(value: coreStop), 1.0]
+            }
+
+            let endPt = CGPoint(x: startPt.x + outerRadius / w, y: startPt.y + outerRadius / h)
+            radialGradientLayer.startPoint = startPt
+            radialGradientLayer.endPoint = endPt
+            radialGradientLayer.colors = colors
+            radialGradientLayer.locations = locations
+
+            if let backdropLayer {
+                backdropLayer.frame = bounds
+                if state.colorMatrix != lastMatrix {
+                    backdropLayer.setValue(state.colorMatrix.asNSValue(), forKeyPath: "filters.colorMatrix.inputColorMatrix")
+                    lastMatrix = state.colorMatrix
+                }
+            }
+            let needsFallback = backdropLayer == nil || isProtectedBackdrop
+            if needsFallback {
+                fallbackTintLayer.isHidden = false
+                fallbackTintLayer.frame = bounds
+                let tintWhite: CGFloat = 0.16 + (0.94 - 0.16) * state.lumaMix
+                fallbackTintLayer.backgroundColor = NSColor(white: tintWhite, alpha: 0.34).cgColor
+            } else if !fallbackTintLayer.isHidden {
+                fallbackTintLayer.isHidden = true
+            }
+
+            let showRim = rimOpacity > 0.01 && !isProtectedBackdrop && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+            rimRadialClipLayer.isHidden = !showRim
+            if showRim {
+                rimRadialClipLayer.frame = bounds
+                rimRadialMaskLayer.frame = bounds
+                rimRadialMaskLayer.startPoint = startPt
+                rimRadialMaskLayer.endPoint = endPt
+                rimRadialMaskLayer.colors = colors
+                rimRadialMaskLayer.locations = locations
+                rimGradientLayer.frame = bounds
+                rimStrokeLayer.frame = bounds
+                rimStrokeLayer.lineWidth = (style == .softContour) ? 1.55 : 1.15
+                let d = state.rimLightDirection
+                rimGradientLayer.endPoint = CGPoint(x: 0.5 + d.x * 0.5, y: 0.5 + d.y * 0.5)
+                rimGradientLayer.opacity = Float(min(0.95, rimOpacity * smoothM))
+            }
+        }
+    }
+
+    @MainActor
     private final class ScreenOverlay {
         let screen: NSScreen
         let panel: NSPanel
@@ -74,6 +347,8 @@ final class OverlayWindowController {
         let innerPointerLayer: CALayer
 
         let glass: PointerGlass
+        private let activeMolecularGroup: MolecularGlassGroup
+        private let outgoingMolecularGroup: MolecularGlassGroup
         let arrowImageLayer: CAShapeLayer
 
         // 3. Authentic iPadOS Translucent Resize Cursor (CABackdropLayer + UIPointerAccessory) used in both Dot & Mouse modes
@@ -550,6 +825,8 @@ final class OverlayWindowController {
 
             self.panel = panel
             self.rootLayer = rootLayer
+            self.activeMolecularGroup = MolecularGlassGroup(parent: rootLayer, scale: screen.backingScaleFactor, zPosition: 99)
+            self.outgoingMolecularGroup = MolecularGlassGroup(parent: rootLayer, scale: screen.backingScaleFactor, zPosition: 98)
             self.pointerContainerLayer = container
             self.materialContainerLayer = material
             self.organicContourMaskLayer = organicMask
@@ -581,6 +858,8 @@ final class OverlayWindowController {
 
         func hide() {
             glass.hide()
+            activeMolecularGroup.hide()
+            outgoingMolecularGroup.hide()
             lastRenderedState = nil
             if !pointerContainerLayer.isHidden {
                 pointerContainerLayer.isHidden = true
@@ -651,6 +930,7 @@ final class OverlayWindowController {
         func render(
             state: PointerRenderState,
             localCenter: CGPoint,
+            primaryHeight: CGFloat,
             visible: Bool
         ) {
             guard visible else {
@@ -716,7 +996,49 @@ final class OverlayWindowController {
             // 2. Material rounded-rect / Text I-beam / iPadOS Dot layer
             let isLiquidGlass = state.materialPreset == .liquidGlass
             let shapeMaskOpacity = state.shapeOpacity
-            let rectEffectiveOpacity = state.opacity * shapeMaskOpacity
+            let molecular = state.molecular
+            if let molecular {
+                activeMolecularGroup.update(
+                    silhouette: molecular.silhouette,
+                    style: molecular.style,
+                    progress: molecular.progress,
+                    alphaMultiplier: shapeMaskOpacity,
+                    focusPoint: molecular.focusPoint,
+                    isLargeSurface: molecular.isLargeSurface,
+                    dotDiameter: state.size.width,
+                    state: state,
+                    intensity: molecular.intensity,
+                    rimOpacity: molecular.rimOpacity,
+                    screenFrame: screen.frame,
+                    primaryHeight: primaryHeight,
+                    isProtectedBackdrop: isProtectedBackdrop
+                )
+                if let outSil = molecular.outgoingSilhouette, molecular.outgoingOpacity > 0.01 {
+                    outgoingMolecularGroup.update(
+                        silhouette: outSil,
+                        style: molecular.style,
+                        progress: 1.0,
+                        alphaMultiplier: shapeMaskOpacity * molecular.outgoingOpacity,
+                        focusPoint: molecular.focusPoint,
+                        isLargeSurface: outSil.span >= molecular.silhouette.span ? molecular.isLargeSurface : false,
+                        dotDiameter: state.size.width,
+                        state: state,
+                        intensity: molecular.intensity,
+                        rimOpacity: molecular.rimOpacity * 0.7,
+                        screenFrame: screen.frame,
+                        primaryHeight: primaryHeight,
+                        isProtectedBackdrop: isProtectedBackdrop
+                    )
+                } else {
+                    outgoingMolecularGroup.hide()
+                }
+            } else {
+                activeMolecularGroup.hide()
+                outgoingMolecularGroup.hide()
+            }
+            let dotMeltAlpha = molecular?.dotMeltAlpha ?? 1.0
+            let dotMeltScale: CGFloat = molecular != nil ? (1.0 + 0.25 * (1.0 - dotMeltAlpha)) : 1.0
+            let rectEffectiveOpacity = state.opacity * shapeMaskOpacity * dotMeltAlpha
             if rectEffectiveOpacity > 0.005 {
                 if pointerContainerLayer.isHidden {
                     pointerContainerLayer.isHidden = false
@@ -737,8 +1059,8 @@ final class OverlayWindowController {
                     pointerContainerLayer.transform = transform
                 } else {
                     pointerContainerLayer.transform = CATransform3DMakeScale(
-                        state.totalScale * state.elasticScaleX,
-                        state.totalScale * state.elasticScaleY,
+                        state.totalScale * state.elasticScaleX * dotMeltScale,
+                        state.totalScale * state.elasticScaleY * dotMeltScale,
                         1.0
                     )
                 }
@@ -759,7 +1081,7 @@ final class OverlayWindowController {
 
                 materialContainerLayer.bounds = bounds
                 materialContainerLayer.position = mid
-                let contour = state.silhouette?.layerPath() ?? organicRadii.map { Self.makeSmoothOrganicPath(radii: $0, center: mid) }
+                let contour = organicRadii.map { Self.makeSmoothOrganicPath(radii: $0, center: mid) }
                 let hasLens = glass.update(state, container: pointerContainerLayer, radius: clampedCornerRadius,
                                            contour: contour,
                                            protected: isProtectedBackdrop)
@@ -857,20 +1179,23 @@ final class OverlayWindowController {
                 if innerPointerLayer.isHidden {
                     innerPointerLayer.isHidden = false
                 }
-                let side = max(9.0, min(16.0, 11.5 * state.pointerSizeMultiplier))
+                let isMolecularDot = state.molecular != nil
+                let baseInnerSide: CGFloat = isMolecularDot ? 9.5 : 11.5
+                let side = max(8.5, min(16.0, baseInnerSide * state.pointerSizeMultiplier))
                 innerPointerLayer.bounds = CGRect(x: 0, y: 0, width: side, height: side)
                 innerPointerLayer.cornerRadius = side * 0.5
                 innerPointerLayer.position = CGPoint(
                     x: localCenter.x + state.innerPointerOffset.x,
                     y: localCenter.y - state.innerPointerOffset.y
                 )
-                innerPointerLayer.transform = CATransform3DMakeScale(state.totalScale, state.totalScale, 1.0)
+                let innerPopScale: CGFloat = isMolecularDot ? (0.55 + 0.45 * state.innerPointerAlpha) : 1.0
+                innerPointerLayer.transform = CATransform3DMakeScale(state.totalScale * innerPopScale, state.totalScale * innerPopScale, 1.0)
                 let t = state.lumaMix
-                let fillWhite: CGFloat = 0.18 + (0.96 - 0.18) * t
-                let fillAlpha: CGFloat = state.highContrast ? 0.86 : (0.58 + 0.12 * t)
+                let fillWhite: CGFloat = isMolecularDot ? (0.14 + (0.98 - 0.14) * t) : (0.18 + (0.96 - 0.18) * t)
+                let fillAlpha: CGFloat = state.highContrast ? 0.90 : (isMolecularDot ? (0.82 + 0.10 * t) : (0.58 + 0.12 * t))
                 innerPointerLayer.backgroundColor = NSColor(white: fillWhite, alpha: fillAlpha).cgColor
-                let rimWhite: CGFloat = state.isDarkBackground ? 1.0 : 0.96
-                innerPointerLayer.borderColor = NSColor(white: rimWhite, alpha: state.isDarkBackground ? 0.52 : 0.44).cgColor
+                let rimWhite: CGFloat = isMolecularDot ? (state.isDarkBackground ? 0.12 : 0.98) : (state.isDarkBackground ? 1.0 : 0.96)
+                innerPointerLayer.borderColor = NSColor(white: rimWhite, alpha: isMolecularDot ? 0.72 : (state.isDarkBackground ? 0.52 : 0.44)).cgColor
                 innerPointerLayer.shadowOpacity = state.isDarkBackground ? 0.30 : 0.18
                 innerPointerLayer.opacity = Float(innerOpacity)
             } else if !innerPointerLayer.isHidden {
@@ -1362,7 +1687,7 @@ final class OverlayWindowController {
             if idx == matchedIndex {
                 let frame = overlay.screen.frame
                 let local = CGPoint(x: appKitCenter.x - frame.origin.x, y: appKitCenter.y - frame.origin.y)
-                overlay.render(state: state, localCenter: local, visible: true)
+                overlay.render(state: state, localCenter: local, primaryHeight: primaryHeight, visible: true)
             } else {
                 overlay.hide()
             }
