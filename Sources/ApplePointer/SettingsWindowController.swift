@@ -389,6 +389,21 @@ struct SettingsRootView: View {
                 }
                 .padding(.vertical, 2)
 
+                LabeledContent("Shape Fit") {
+                    HStack(spacing: 10) {
+                        Slider(
+                            value: $controller.configuration.molecularConformity,
+                            in: PointerConfiguration.molecularConformityRange,
+                            step: 0.05
+                        )
+                        .frame(width: 180)
+                        Text("\(Int(round(controller.configuration.molecularConformity * 100.0)))%")
+                            .font(.body.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .frame(width: 52, alignment: .trailing)
+                    }
+                }
+
                 LabeledContent("Flow Smoothness") {
                     HStack(spacing: 10) {
                         Slider(

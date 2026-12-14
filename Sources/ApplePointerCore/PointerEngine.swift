@@ -72,6 +72,9 @@ public final class PointerEngine: @unchecked Sendable {
     private var molecularSwitch = Spring1D(value: 1.0)
     private var molecularFocusX = Spring1D(value: 0.0)
     private var molecularFocusY = Spring1D(value: 0.0)
+    private var molecularSlipX = Spring1D(value: 0.0)
+    private var molecularSlipY = Spring1D(value: 0.0)
+    private var molecularGraceUntil: TimeInterval = 0
     private var retainedSilhouette: MolecularSilhouette?
     private var retainedSilhouetteID: String?
     private var outgoingSilhouette: MolecularSilhouette?
@@ -147,9 +150,10 @@ public final class PointerEngine: @unchecked Sendable {
         }
 
         if let target = currentTarget, target.id.hasPrefix("burette-3d-"),
-           (isPressed && dist > 1.5) || target.silhouette?.accepts(point, tolerance: 3) == false {
+           (isPressed && dist > 1.5) || target.silhouette?.accepts(point, tolerance: 12) == false {
             currentTarget = nil
             lastTargetID = nil
+            molecularGraceUntil = 0
             recenterShiftX.reset(to: 0.0)
             recenterShiftY.reset(to: 0.0)
         }
@@ -302,6 +306,7 @@ public final class PointerEngine: @unchecked Sendable {
         }
 
         if let target {
+            molecularGraceUntil = 0
             if target.kind != .beam && isPressed && currentTarget?.id != target.id {
                 return
             }
@@ -313,7 +318,8 @@ public final class PointerEngine: @unchecked Sendable {
             // Exact Apple fast-flight velocity projection: when flying past intermediate buttons
             // above minimumVelocityThresholdForDeceleration (1000 pt/s), skip snapping if the
             // projected cursor trajectory already exits this target's region.
-            if configuration.inertiaEnabled && target.kind != .beam && currentTarget?.id != target.id && consecutiveFastMoves >= 2 {
+            let isMolecularTransition = target.id.hasPrefix("burette-3d-") && (currentTarget?.id.hasPrefix("burette-3d-") ?? false)
+            if !isMolecularTransition && configuration.inertiaEnabled && target.kind != .beam && currentTarget?.id != target.id && consecutiveFastMoves >= 2 {
                 let speed = hypot(smoothedVelocity.x, smoothedVelocity.y)
                 if speed >= ApplePointerConstants.Behavior.minimumVelocityThresholdForDeceleration {
                     let lookahead: CGFloat = 0.085 * ApplePointerConstants.Behavior.pointerPositionProjectionScaleFactor
@@ -344,9 +350,25 @@ public final class PointerEngine: @unchecked Sendable {
                 }
                 return
             }
+        } else if let existing = currentTarget,
+                  existing.id.hasPrefix("burette-3d-"),
+                  let sil = existing.silhouette,
+                  !isPressed,
+                  let ts = timestamp,
+                  sil.accepts(modelCursorPosition, tolerance: 9) {
+            if molecularGraceUntil == 0 {
+                molecularGraceUntil = ts + 0.09
+                return
+            }
+            if ts < molecularGraceUntil {
+                return
+            }
+            molecularGraceUntil = 0
+        } else {
+            molecularGraceUntil = 0
         }
 
-        if target?.silhouette?.accepts(modelCursorPosition, tolerance: 3) == false { return }
+        if target?.silhouette?.accepts(modelCursorPosition, tolerance: 12) == false { return }
         if target?.id != lastTargetID || target?.silhouette != currentTarget?.silhouette {
             lastTargetID = target?.id
             recenterShiftX.reset(to: 0.0)
@@ -393,6 +415,7 @@ public final class PointerEngine: @unchecked Sendable {
 
     public func isIdleSettled(at timestamp: TimeInterval) -> Bool {
         guard !isPressed,
+              molecularGraceUntil == 0,
               shakeDetector.targetMultiplier <= 1.001,
               (timestamp - lastMouseMoveTimestamp) >= 0.25,
               (timestamp - lastInteractionTimestamp) >= 0.25 else {
@@ -432,6 +455,15 @@ public final class PointerEngine: @unchecked Sendable {
     }
 
     public func step(dt: TimeInterval, timestamp: TimeInterval) -> PointerRenderState {
+        if molecularGraceUntil > 0 && timestamp >= molecularGraceUntil {
+            molecularGraceUntil = 0
+            if currentTarget?.id.hasPrefix("burette-3d-") == true {
+                currentTarget = nil
+                lastTargetID = nil
+                recenterShiftX.reset(to: 0.0)
+                recenterShiftY.reset(to: 0.0)
+            }
+        }
         // 1. Check autohide timeout (typing hide stays active even if idle autohide is off)
         if !isHiddenByTyping {
             if configuration.autohideEnabled && !isPressed {
@@ -796,15 +828,18 @@ public final class PointerEngine: @unchecked Sendable {
 
         let liveSilhouette = isSnapped && !isBeam ? activeTarget?.silhouette : nil
         let flowResponse = PointerConfiguration.clampMolecularFlowDuration(configuration.molecularFlowDuration)
-        let morphSpring = SpringParameters(dampingRatio: 0.88, response: flowResponse)
-        let switchSpring = SpringParameters(dampingRatio: 0.90, response: max(0.08, flowResponse * 0.88))
-        let focusSpring = SpringParameters(dampingRatio: 0.96, response: max(0.04, flowResponse * 0.36))
+        let morphSpring = SpringParameters(dampingRatio: 0.82, response: flowResponse)
+        let switchSpring = SpringParameters(dampingRatio: 0.86, response: max(0.08, flowResponse * 0.85))
+        let focusSpring = SpringParameters(dampingRatio: 0.94, response: max(0.04, flowResponse * 0.34))
+        let slipSpring = ApplePointerConstants.Springs.focusedPointerPosition
 
         if let liveSilhouette, let liveTarget = activeTarget {
             let wasInactive = retainedSilhouette == nil || molecularMorph.value < 0.015
             if wasInactive {
                 molecularFocusX.reset(to: Double(modelCursorPosition.x))
                 molecularFocusY.reset(to: Double(modelCursorPosition.y))
+                molecularSlipX.reset(to: 0.0)
+                molecularSlipY.reset(to: 0.0)
                 outgoingSilhouette = nil
                 molecularSwitch.reset(to: 1.0)
             } else if let prev = retainedSilhouette, retainedSilhouetteID != liveTarget.id {
@@ -817,22 +852,42 @@ public final class PointerEngine: @unchecked Sendable {
             molecularSwitch.step(to: 1.0, dt: dt, parameters: switchSpring)
             molecularFocusX.step(to: Double(modelCursorPosition.x), dt: dt, parameters: focusSpring)
             molecularFocusY.step(to: Double(modelCursorPosition.y), dt: dt, parameters: focusSpring)
+            let molRawDx = modelCursorPosition.x - liveSilhouette.bounds.midX
+            let molRawDy = modelCursorPosition.y - liveSilhouette.bounds.midY
+            let molMapped = Self.mappedPointerSlip(
+                shapeSize: liveSilhouette.bounds.size,
+                regionSize: liveTarget.regionRect.size,
+                slipFactorX: liveTarget.slipX,
+                slipFactorY: liveTarget.slipY,
+                maxSlipPoints: liveTarget.maxSlipPoints
+            )
+            let molMaxSlip = liveTarget.maxSlipPoints
+            let targetSlipX = (molMapped.x < 1.0 && molMaxSlip > 0) ? max(-molMaxSlip, min(molMaxSlip, molRawDx * molMapped.x)) : 0.0
+            let targetSlipY = (molMapped.y < 1.0 && molMaxSlip > 0) ? max(-molMaxSlip, min(molMaxSlip, molRawDy * molMapped.y)) : 0.0
+            molecularSlipX.step(to: Double(targetSlipX), dt: dt, parameters: slipSpring)
+            molecularSlipY.step(to: Double(targetSlipY), dt: dt, parameters: slipSpring)
             contourBlend.reset(to: 0)
         } else if retainedSilhouette != nil {
             molecularMorph.step(to: 0.0, dt: dt, parameters: morphSpring)
             molecularSwitch.step(to: 1.0, dt: dt, parameters: switchSpring)
             molecularFocusX.step(to: Double(modelCursorPosition.x), dt: dt, parameters: focusSpring)
             molecularFocusY.step(to: Double(modelCursorPosition.y), dt: dt, parameters: focusSpring)
+            molecularSlipX.step(to: 0.0, dt: dt, parameters: slipSpring)
+            molecularSlipY.step(to: 0.0, dt: dt, parameters: slipSpring)
             if molecularMorph.value <= 0.008 {
                 retainedSilhouette = nil
                 retainedSilhouetteID = nil
                 outgoingSilhouette = nil
                 molecularMorph.reset(to: 0.0)
                 molecularSwitch.reset(to: 1.0)
+                molecularSlipX.reset(to: 0.0)
+                molecularSlipY.reset(to: 0.0)
             }
         } else {
             molecularFocusX.reset(to: Double(modelCursorPosition.x))
             molecularFocusY.reset(to: Double(modelCursorPosition.y))
+            molecularSlipX.reset(to: 0.0)
+            molecularSlipY.reset(to: 0.0)
         }
 
         let clampedMolecularMorph = max(0.0, min(1.0, CGFloat(molecularMorph.value)))
@@ -886,6 +941,16 @@ public final class PointerEngine: @unchecked Sendable {
             let pullY = min(1.0, abs(Double(rawDeltaY)) / halfH) * (mappedSlip.y < 1.0 ? 1.0 : 0.0)
             let sx = pullX * 0.048 * rubberStrength
             let sy = pullY * 0.048 * rubberStrength
+            targetElasticX = 1.0 + sx - sy * 0.45
+            targetElasticY = 1.0 + sy - sx * 0.45
+        } else if isLiquidGlass, let liveSil = liveSilhouette {
+            let halfW = max(Double(liveSil.bounds.width) * 0.5, 14.0)
+            let halfH = max(Double(liveSil.bounds.height) * 0.5, 14.0)
+            let pullX = min(1.0, abs(Double(modelCursorPosition.x - liveSil.bounds.midX)) / halfW)
+            let pullY = min(1.0, abs(Double(modelCursorPosition.y - liveSil.bounds.midY)) / halfH)
+            let largeDamp = liveSil.span > 140 ? max(0.35, 140.0 / Double(liveSil.span)) : 1.0
+            let sx = pullX * 0.042 * rubberStrength * largeDamp
+            let sy = pullY * 0.042 * rubberStrength * largeDamp
             targetElasticX = 1.0 + sx - sy * 0.45
             targetElasticY = 1.0 + sy - sx * 0.45
         } else if isDotLiquidGlass && !isSnapped && !isResizing && !isCrosshair && !isSpecialCursor && configuration.pointerShapeStyle == .ipadDot {
@@ -1045,6 +1110,8 @@ public final class PointerEngine: @unchecked Sendable {
             let large = activeSil.span >= threshold
             isLargeMolecularSurface = large
             let style = configuration.molecularSnapStyle
+            let baseConformity = PointerConfiguration.clampMolecularConformity(configuration.molecularConformity)
+            let effectiveConformity: CGFloat = (style == .smoothFull) ? max(baseConformity, 0.86) : baseConformity
             let molFlex = Self.flexibleRectIntensity(
                 for: activeSil.bounds.size,
                 isDarkBackground: effectiveDarkBackground,
@@ -1056,13 +1123,13 @@ public final class PointerEngine: @unchecked Sendable {
             if isLiquidGlass && configuration.specularEnabled {
                 switch style {
                 case .localDrop:
-                    rimStrength = large ? 0.34 : 0.48
+                    rimStrength = large ? 0.62 : 0.78
                 case .focusVeil:
-                    rimStrength = large ? 0.28 : 0.42
+                    rimStrength = large ? 0.48 : 0.68
                 case .softContour:
-                    rimStrength = large ? 0.48 : 0.72
+                    rimStrength = large ? 0.60 : 0.84
                 case .smoothFull:
-                    rimStrength = large ? 0.26 : 0.38
+                    rimStrength = large ? 0.42 : 0.60
                 }
             } else {
                 rimStrength = 0.0
@@ -1079,9 +1146,11 @@ public final class PointerEngine: @unchecked Sendable {
                 style: style,
                 silhouette: activeSil,
                 progress: clampedMolecularMorph,
+                conformity: effectiveConformity,
                 outgoingSilhouette: outAlpha > 0.01 ? outgoingSilhouette : nil,
                 outgoingOpacity: outAlpha,
                 focusPoint: CGPoint(x: molecularFocusX.value, y: molecularFocusY.value),
+                slipOffset: CGPoint(x: molecularSlipX.value, y: molecularSlipY.value),
                 isLargeSurface: large,
                 dotMeltAlpha: meltAlpha,
                 intensity: molIntensity,
@@ -1333,9 +1402,12 @@ public final class PointerEngine: @unchecked Sendable {
                 && ma.outgoingSilhouette == mb.outgoingSilhouette
                 && ma.isLargeSurface == mb.isLargeSurface
                 && abs(ma.progress - mb.progress) < 0.002
+                && abs(ma.conformity - mb.conformity) < 0.002
                 && abs(ma.outgoingOpacity - mb.outgoingOpacity) < 0.002
                 && abs(ma.focusPoint.x - mb.focusPoint.x) < 0.05
                 && abs(ma.focusPoint.y - mb.focusPoint.y) < 0.05
+                && abs(ma.slipOffset.x - mb.slipOffset.x) < 0.05
+                && abs(ma.slipOffset.y - mb.slipOffset.y) < 0.05
                 && abs(ma.dotMeltAlpha - mb.dotMeltAlpha) < 0.002
                 && abs(ma.intensity - mb.intensity) < 0.002
                 && abs(ma.rimOpacity - mb.rimOpacity) < 0.002

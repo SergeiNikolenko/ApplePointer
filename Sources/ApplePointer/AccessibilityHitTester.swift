@@ -443,7 +443,8 @@ final class AccessibilityHitTester: @unchecked Sendable {
                 }
                 fflush(stderr)
             }
-            onResult?(target, inDynamic3D && !prevWasDynamic3D ? point : nil)
+            let shouldScheduleFollowUp = inDynamic3D && (!prevWasDynamic3D || (target == nil && prevTarget != nil))
+            onResult?(target, shouldScheduleFollowUp ? point : nil)
         }
     }
 
