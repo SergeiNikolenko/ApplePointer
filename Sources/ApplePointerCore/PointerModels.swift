@@ -79,6 +79,61 @@ public enum PointerAccessoryKind: String, Codable, Equatable, Sendable {
     case verticalArrows
 }
 
+public enum MolecularSnapStyle: String, Codable, CaseIterable, Equatable, Sendable, Identifiable {
+    case localDrop
+    case focusVeil
+    case softContour
+    case smoothFull
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .localDrop: return "Local Drop"
+        case .focusVeil: return "Focus + Veil"
+        case .softContour: return "Soft Contour"
+        case .smoothFull: return "Smooth Full"
+        }
+    }
+}
+
+public struct MolecularRenderState: Equatable, Sendable {
+    public let style: MolecularSnapStyle
+    public let silhouette: MolecularSilhouette
+    public let progress: CGFloat
+    public let outgoingSilhouette: MolecularSilhouette?
+    public let outgoingOpacity: CGFloat
+    public let focusPoint: CGPoint
+    public let isLargeSurface: Bool
+    public let dotMeltAlpha: CGFloat
+    public let intensity: CGFloat
+    public let rimOpacity: CGFloat
+
+    public init(
+        style: MolecularSnapStyle,
+        silhouette: MolecularSilhouette,
+        progress: CGFloat,
+        outgoingSilhouette: MolecularSilhouette? = nil,
+        outgoingOpacity: CGFloat = 0.0,
+        focusPoint: CGPoint,
+        isLargeSurface: Bool,
+        dotMeltAlpha: CGFloat,
+        intensity: CGFloat,
+        rimOpacity: CGFloat
+    ) {
+        self.style = style
+        self.silhouette = silhouette
+        self.progress = progress
+        self.outgoingSilhouette = outgoingSilhouette
+        self.outgoingOpacity = outgoingOpacity
+        self.focusPoint = focusPoint
+        self.isLargeSurface = isLargeSurface
+        self.dotMeltAlpha = dotMeltAlpha
+        self.intensity = intensity
+        self.rimOpacity = rimOpacity
+    }
+}
+
 public struct PointerConfiguration: Codable, Equatable, Sendable {
     public static let dotSizeRange: ClosedRange<CGFloat> = 0.50...2.00
     public static let mouseSizeRange: ClosedRange<CGFloat> = 1.00...2.00
@@ -86,6 +141,10 @@ public struct PointerConfiguration: Codable, Equatable, Sendable {
     public static let highlightContrastRange: ClosedRange<CGFloat> = 0.50...2.00
     public static let defaultHighlightContrast: CGFloat = 1.00
     public static let autohideDurationRange: ClosedRange<TimeInterval> = 1.0...15.0
+    public static let molecularFlowDurationRange: ClosedRange<TimeInterval> = 0.12...0.36
+    public static let defaultMolecularFlowDuration: TimeInterval = 0.24
+    public static let molecularMiniDotThresholdRange: ClosedRange<CGFloat> = 60.0...200.0
+    public static let defaultMolecularMiniDotThreshold: CGFloat = 110.0
     public static let defaultExcludedBundleIDs: [String] = [
         "com.apple.ScreenSharing",
         "com.apple.ScreenContinuity",
@@ -119,6 +178,10 @@ public struct PointerConfiguration: Codable, Equatable, Sendable {
     public var showCenterDot: Bool
     public var passThroughUnknownCustomCursors: Bool
     public var excludedBundleIDs: [String]
+    public var molecularSnapStyle: MolecularSnapStyle
+    public var molecularFlowDuration: TimeInterval
+    public var molecularMiniDotEnabled: Bool
+    public var molecularMiniDotThreshold: CGFloat
 
     public var liquidGlassEnabled: Bool {
         get { materialPreset == .liquidGlass }
@@ -168,6 +231,14 @@ public struct PointerConfiguration: Codable, Equatable, Sendable {
         max(autohideDurationRange.lowerBound, min(autohideDurationRange.upperBound, value))
     }
 
+    public static func clampMolecularFlowDuration(_ value: TimeInterval) -> TimeInterval {
+        max(molecularFlowDurationRange.lowerBound, min(molecularFlowDurationRange.upperBound, value))
+    }
+
+    public static func clampMolecularMiniDotThreshold(_ value: CGFloat) -> CGFloat {
+        max(molecularMiniDotThresholdRange.lowerBound, min(molecularMiniDotThresholdRange.upperBound, value))
+    }
+
     public init(
         enabled: Bool = true,
         pointerShapeStyle: PointerShapeStyle = .appleMouse,
@@ -190,7 +261,11 @@ public struct PointerConfiguration: Codable, Equatable, Sendable {
         highContrast: Bool = false,
         showCenterDot: Bool = false,
         passThroughUnknownCustomCursors: Bool = true,
-        excludedBundleIDs: [String] = PointerConfiguration.defaultExcludedBundleIDs
+        excludedBundleIDs: [String] = PointerConfiguration.defaultExcludedBundleIDs,
+        molecularSnapStyle: MolecularSnapStyle = .focusVeil,
+        molecularFlowDuration: TimeInterval = PointerConfiguration.defaultMolecularFlowDuration,
+        molecularMiniDotEnabled: Bool = true,
+        molecularMiniDotThreshold: CGFloat = PointerConfiguration.defaultMolecularMiniDotThreshold
     ) {
         self.enabled = enabled
         self.pointerShapeStyle = pointerShapeStyle
@@ -214,6 +289,10 @@ public struct PointerConfiguration: Codable, Equatable, Sendable {
         self.showCenterDot = showCenterDot
         self.passThroughUnknownCustomCursors = passThroughUnknownCustomCursors
         self.excludedBundleIDs = excludedBundleIDs
+        self.molecularSnapStyle = molecularSnapStyle
+        self.molecularFlowDuration = Self.clampMolecularFlowDuration(molecularFlowDuration)
+        self.molecularMiniDotEnabled = molecularMiniDotEnabled
+        self.molecularMiniDotThreshold = Self.clampMolecularMiniDotThreshold(molecularMiniDotThreshold)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -240,6 +319,10 @@ public struct PointerConfiguration: Codable, Equatable, Sendable {
         case showCenterDot
         case passThroughUnknownCustomCursors
         case excludedBundleIDs
+        case molecularSnapStyle
+        case molecularFlowDuration
+        case molecularMiniDotEnabled
+        case molecularMiniDotThreshold
     }
 
     public init(from decoder: Decoder) throws {
@@ -267,6 +350,14 @@ public struct PointerConfiguration: Codable, Equatable, Sendable {
         self.showCenterDot = try c.decodeIfPresent(Bool.self, forKey: .showCenterDot) ?? false
         self.passThroughUnknownCustomCursors = try c.decodeIfPresent(Bool.self, forKey: .passThroughUnknownCustomCursors) ?? true
         self.excludedBundleIDs = try c.decodeIfPresent([String].self, forKey: .excludedBundleIDs) ?? Self.defaultExcludedBundleIDs
+        self.molecularSnapStyle = try c.decodeIfPresent(MolecularSnapStyle.self, forKey: .molecularSnapStyle) ?? .focusVeil
+        self.molecularFlowDuration = Self.clampMolecularFlowDuration(
+            try c.decodeIfPresent(TimeInterval.self, forKey: .molecularFlowDuration) ?? Self.defaultMolecularFlowDuration
+        )
+        self.molecularMiniDotEnabled = try c.decodeIfPresent(Bool.self, forKey: .molecularMiniDotEnabled) ?? true
+        self.molecularMiniDotThreshold = Self.clampMolecularMiniDotThreshold(
+            try c.decodeIfPresent(CGFloat.self, forKey: .molecularMiniDotThreshold) ?? Self.defaultMolecularMiniDotThreshold
+        )
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -293,6 +384,10 @@ public struct PointerConfiguration: Codable, Equatable, Sendable {
         try c.encode(showCenterDot, forKey: .showCenterDot)
         try c.encode(passThroughUnknownCustomCursors, forKey: .passThroughUnknownCustomCursors)
         try c.encode(excludedBundleIDs, forKey: .excludedBundleIDs)
+        try c.encode(molecularSnapStyle, forKey: .molecularSnapStyle)
+        try c.encode(molecularFlowDuration, forKey: .molecularFlowDuration)
+        try c.encode(molecularMiniDotEnabled, forKey: .molecularMiniDotEnabled)
+        try c.encode(molecularMiniDotThreshold, forKey: .molecularMiniDotThreshold)
     }
 }
 
@@ -687,6 +782,7 @@ public struct PointerRenderState: Equatable, Sendable {
     public let innerPointerAlpha: CGFloat
     public let suppressSnappedOutline: Bool
     public let silhouette: MolecularSilhouette?
+    public let molecular: MolecularRenderState?
     public let organicContourRadii: [CGFloat]?
 
     public init(
@@ -732,6 +828,7 @@ public struct PointerRenderState: Equatable, Sendable {
         innerPointerAlpha: CGFloat = 0.0,
         suppressSnappedOutline: Bool = false,
         silhouette: MolecularSilhouette? = nil,
+        molecular: MolecularRenderState? = nil,
         organicContourRadii: [CGFloat]? = nil
     ) {
         self.center = center
@@ -775,7 +872,8 @@ public struct PointerRenderState: Equatable, Sendable {
         self.innerPointerOffset = innerPointerOffset
         self.innerPointerAlpha = innerPointerAlpha
         self.suppressSnappedOutline = suppressSnappedOutline
-        self.silhouette = silhouette
+        self.silhouette = silhouette ?? molecular?.silhouette
+        self.molecular = molecular
         self.organicContourRadii = organicContourRadii
     }
 }

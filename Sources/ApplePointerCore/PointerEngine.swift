@@ -68,6 +68,13 @@ public final class PointerEngine: @unchecked Sendable {
     private var innerPointerBlend = Spring1D(value: 0.0)
     private var contourBlend = Spring1D(value: 0.0)
     private var contourRadiiSprings: [Spring1D] = Array(repeating: Spring1D(value: ApplePointerConstants.Geometry.systemPointerSize * 0.5), count: OrganicContour.sampleCount)
+    private var molecularMorph = Spring1D(value: 0.0)
+    private var molecularSwitch = Spring1D(value: 1.0)
+    private var molecularFocusX = Spring1D(value: 0.0)
+    private var molecularFocusY = Spring1D(value: 0.0)
+    private var retainedSilhouette: MolecularSilhouette?
+    private var retainedSilhouetteID: String?
+    private var outgoingSilhouette: MolecularSilhouette?
 
     public init(
         initialPosition: CGPoint = .zero,
@@ -80,6 +87,8 @@ public final class PointerEngine: @unchecked Sendable {
         self.lastMouseMoveTimestamp = timestamp
         self.posX.reset(to: Double(initialPosition.x))
         self.posY.reset(to: Double(initialPosition.y))
+        self.molecularFocusX.reset(to: Double(initialPosition.x))
+        self.molecularFocusY.reset(to: Double(initialPosition.y))
         let dotSize = ApplePointerConstants.Geometry.systemPointerSize * configuration.activeSizeMultiplier
         self.width.reset(to: Double(dotSize))
         self.height.reset(to: Double(dotSize))
@@ -547,39 +556,54 @@ public final class PointerEngine: @unchecked Sendable {
             case .highlight:
                 isSnapped = true
                 isBeam = false
-                maxSlip = target.maxSlipPoints
                 overlayStyle = target.overlayEffectStyle
                 activeAccessory = target.accessoryKind
-                let padded = target.rect.insetBy(dx: -target.horizontalPadding, dy: -target.verticalPadding)
-                targetRect = padded
-                let baseMinDim = min(target.rect.width, target.rect.height)
-                let paddedMinDim = min(padded.width, padded.height)
-                if target.cornerRadius >= baseMinDim * 0.48 {
-                    // Keep circular & pill targets perfectly round after padding (traffic lights, sliders, icon buttons)
-                    targetCornerRadius = paddedMinDim * 0.5
+                if target.silhouette != nil {
+                    maxSlip = .greatestFiniteMagnitude
+                    mappedSlip = CGPoint(x: 1.0, y: 1.0)
+                    targetRect = CGRect(
+                        x: modelCursorPosition.x - dotSize * 0.5,
+                        y: modelCursorPosition.y - dotSize * 0.5,
+                        width: dotSize,
+                        height: dotSize
+                    )
+                    targetCornerRadius = dotSize * 0.5
+                    let baseDotAlpha: CGFloat = configuration.highContrast
+                        ? 0.95
+                        : (configuration.dotLiquidGlassEnabled ? 0.74 : ApplePointerConstants.Material.materialAlphaDot)
+                    let smallBoost = max(0.0, min(1.0, (1.0 - configuration.activeSizeMultiplier) / 0.50))
+                    let effectiveDotScale = configuration.dotIntensity + smallBoost * 0.14
+                    targetIntensity = max(0.35, min(0.98, baseDotAlpha * effectiveDotScale))
                 } else {
-                    let extraPad = min(target.horizontalPadding, target.verticalPadding)
-                    targetCornerRadius = min(target.cornerRadius + extraPad, paddedMinDim * 0.5)
-                }
-                mappedSlip = Self.mappedPointerSlip(
-                    shapeSize: padded.size,
-                    regionSize: target.regionRect.size,
-                    slipFactorX: target.slipX,
-                    slipFactorY: target.slipY,
-                    maxSlipPoints: target.maxSlipPoints,
-                    overrideSlipPoints: target.overrideSlipPoints
-                )
-                let flexBase = Self.flexibleRectIntensity(
-                    for: padded.size,
-                    isDarkBackground: effectiveDarkBackground,
-                    visualIntensity: smallItemBaseIntensity
-                )
-                // Keep Liquid Glass object highlights crisp & clearly legible (never dimmer than the free dot)
-                if target.suppressOutline {
-                    // Seamless borderless embedding for 3D molecular pieces (clean optical veil, never muddy)
-                    targetIntensity = max(0.22, min(0.88, flexBase + (configuration.highContrast ? 0.20 : 0.08) + highlightContrastShift * 0.80))
-                } else {
-                    targetIntensity = max(0.24, min(0.96, flexBase + (configuration.highContrast ? 0.26 : 0.16) + highlightContrastShift))
+                    maxSlip = target.maxSlipPoints
+                    let padded = target.rect.insetBy(dx: -target.horizontalPadding, dy: -target.verticalPadding)
+                    targetRect = padded
+                    let baseMinDim = min(target.rect.width, target.rect.height)
+                    let paddedMinDim = min(padded.width, padded.height)
+                    if target.cornerRadius >= baseMinDim * 0.48 {
+                        targetCornerRadius = paddedMinDim * 0.5
+                    } else {
+                        let extraPad = min(target.horizontalPadding, target.verticalPadding)
+                        targetCornerRadius = min(target.cornerRadius + extraPad, paddedMinDim * 0.5)
+                    }
+                    mappedSlip = Self.mappedPointerSlip(
+                        shapeSize: padded.size,
+                        regionSize: target.regionRect.size,
+                        slipFactorX: target.slipX,
+                        slipFactorY: target.slipY,
+                        maxSlipPoints: target.maxSlipPoints,
+                        overrideSlipPoints: target.overrideSlipPoints
+                    )
+                    let flexBase = Self.flexibleRectIntensity(
+                        for: padded.size,
+                        isDarkBackground: effectiveDarkBackground,
+                        visualIntensity: smallItemBaseIntensity
+                    )
+                    if target.suppressOutline {
+                        targetIntensity = max(0.22, min(0.88, flexBase + (configuration.highContrast ? 0.20 : 0.08) + highlightContrastShift * 0.80))
+                    } else {
+                        targetIntensity = max(0.24, min(0.96, flexBase + (configuration.highContrast ? 0.26 : 0.16) + highlightContrastShift))
+                    }
                 }
 
             case .menuItem:
@@ -770,14 +794,51 @@ public final class PointerEngine: @unchecked Sendable {
         height.step(to: Double(targetRect.height), dt: dt, parameters: ApplePointerConstants.Springs.standardShape)
         cornerRadius.step(to: Double(targetCornerRadius), dt: dt, parameters: ApplePointerConstants.Springs.standardShape)
 
-        let silhouette = isSnapped && !isBeam ? activeTarget?.silhouette : nil
-        if silhouette != nil || lastSteppedState?.silhouette != nil {
-            posX.reset(to: targetRect.midX)
-            posY.reset(to: targetRect.midY)
-            width.reset(to: targetRect.width)
-            height.reset(to: targetRect.height)
-            cornerRadius.reset(to: targetCornerRadius)
+        let liveSilhouette = isSnapped && !isBeam ? activeTarget?.silhouette : nil
+        let flowResponse = PointerConfiguration.clampMolecularFlowDuration(configuration.molecularFlowDuration)
+        let morphSpring = SpringParameters(dampingRatio: 0.88, response: flowResponse)
+        let switchSpring = SpringParameters(dampingRatio: 0.90, response: max(0.08, flowResponse * 0.88))
+        let focusSpring = SpringParameters(dampingRatio: 0.96, response: max(0.04, flowResponse * 0.36))
+
+        if let liveSilhouette, let liveTarget = activeTarget {
+            let wasInactive = retainedSilhouette == nil || molecularMorph.value < 0.015
+            if wasInactive {
+                molecularFocusX.reset(to: Double(modelCursorPosition.x))
+                molecularFocusY.reset(to: Double(modelCursorPosition.y))
+                outgoingSilhouette = nil
+                molecularSwitch.reset(to: 1.0)
+            } else if let prev = retainedSilhouette, retainedSilhouetteID != liveTarget.id {
+                outgoingSilhouette = prev
+                molecularSwitch.reset(to: 0.0)
+            }
+            retainedSilhouette = liveSilhouette
+            retainedSilhouetteID = liveTarget.id
+            molecularMorph.step(to: 1.0, dt: dt, parameters: morphSpring)
+            molecularSwitch.step(to: 1.0, dt: dt, parameters: switchSpring)
+            molecularFocusX.step(to: Double(modelCursorPosition.x), dt: dt, parameters: focusSpring)
+            molecularFocusY.step(to: Double(modelCursorPosition.y), dt: dt, parameters: focusSpring)
             contourBlend.reset(to: 0)
+        } else if retainedSilhouette != nil {
+            molecularMorph.step(to: 0.0, dt: dt, parameters: morphSpring)
+            molecularSwitch.step(to: 1.0, dt: dt, parameters: switchSpring)
+            molecularFocusX.step(to: Double(modelCursorPosition.x), dt: dt, parameters: focusSpring)
+            molecularFocusY.step(to: Double(modelCursorPosition.y), dt: dt, parameters: focusSpring)
+            if molecularMorph.value <= 0.008 {
+                retainedSilhouette = nil
+                retainedSilhouetteID = nil
+                outgoingSilhouette = nil
+                molecularMorph.reset(to: 0.0)
+                molecularSwitch.reset(to: 1.0)
+            }
+        } else {
+            molecularFocusX.reset(to: Double(modelCursorPosition.x))
+            molecularFocusY.reset(to: Double(modelCursorPosition.y))
+        }
+
+        let clampedMolecularMorph = max(0.0, min(1.0, CGFloat(molecularMorph.value)))
+        let clampedMolecularSwitch = max(0.0, min(1.0, CGFloat(molecularSwitch.value)))
+        if clampedMolecularSwitch >= 0.992 {
+            outgoingSilhouette = nil
         }
 
         let onDock = isSnapped && activeTarget?.isDockItem == true
@@ -977,10 +1038,70 @@ public final class PointerEngine: @unchecked Sendable {
         perspectiveTiltYSpring.step(to: targetTiltY, dt: dt, parameters: ApplePointerConstants.Springs.standardShape)
 
         let suppressSnappedOutline = isSnapped && !isBeam && (activeTarget?.suppressOutline ?? false)
-        let isLargeSnappedTarget = !onDock && configuration.pointerShapeStyle == .ipadDot && isSnapped && !isBeam
+        let molecularState: MolecularRenderState?
+        let isLargeMolecularSurface: Bool
+        if let activeSil = retainedSilhouette, clampedMolecularMorph > 0.008 {
+            let threshold = PointerConfiguration.clampMolecularMiniDotThreshold(configuration.molecularMiniDotThreshold)
+            let large = activeSil.span >= threshold
+            isLargeMolecularSurface = large
+            let style = configuration.molecularSnapStyle
+            let molFlex = Self.flexibleRectIntensity(
+                for: activeSil.bounds.size,
+                isDarkBackground: effectiveDarkBackground,
+                visualIntensity: smallItemBaseIntensity
+            )
+            let largeScale: CGFloat = large ? (style == .localDrop ? 0.88 : 0.72) : 1.0
+            let molIntensity = max(0.20, min(0.84, (molFlex + (configuration.highContrast ? 0.22 : 0.10) + highlightContrastShift * 0.80) * largeScale))
+            let rimStrength: CGFloat
+            if isLiquidGlass && configuration.specularEnabled {
+                switch style {
+                case .localDrop:
+                    rimStrength = large ? 0.34 : 0.48
+                case .focusVeil:
+                    rimStrength = large ? 0.28 : 0.42
+                case .softContour:
+                    rimStrength = large ? 0.48 : 0.72
+                case .smoothFull:
+                    rimStrength = large ? 0.26 : 0.38
+                }
+            } else {
+                rimStrength = 0.0
+            }
+            let meltAlpha: CGFloat
+            if configuration.pointerShapeStyle == .ipadDot {
+                let remaining = max(0.0, 1.0 - clampedMolecularMorph * 1.18)
+                meltAlpha = pow(remaining, 1.25)
+            } else {
+                meltAlpha = 0.0
+            }
+            let outAlpha: CGFloat = outgoingSilhouette != nil ? pow(max(0.0, 1.0 - clampedMolecularSwitch), 1.15) * clampedMolecularMorph : 0.0
+            molecularState = MolecularRenderState(
+                style: style,
+                silhouette: activeSil,
+                progress: clampedMolecularMorph,
+                outgoingSilhouette: outAlpha > 0.01 ? outgoingSilhouette : nil,
+                outgoingOpacity: outAlpha,
+                focusPoint: CGPoint(x: molecularFocusX.value, y: molecularFocusY.value),
+                isLargeSurface: large,
+                dotMeltAlpha: meltAlpha,
+                intensity: molIntensity,
+                rimOpacity: rimStrength
+            )
+        } else {
+            molecularState = nil
+            isLargeMolecularSurface = false
+        }
+
+        let showMolecularMiniDot = liveSilhouette != nil
+            && configuration.pointerShapeStyle == .ipadDot
+            && configuration.molecularMiniDotEnabled
+            && isLargeMolecularSurface
+            && clampedMolecularMorph > 0.20
+        let isLargeSnappedTarget = (!onDock && configuration.pointerShapeStyle == .ipadDot && isSnapped && !isBeam
             && !suppressSnappedOutline
             && max(targetRect.width, targetRect.height) >= 110.0
-            && min(targetRect.width, targetRect.height) >= 44.0
+            && min(targetRect.width, targetRect.height) >= 44.0)
+            || showMolecularMiniDot
         innerPointerBlend.step(to: isLargeSnappedTarget ? 1.0 : 0.0, dt: dt, parameters: ApplePointerConstants.Springs.visibleIntensity)
         let clampedInnerPointerAlpha = max(0.0, min(1.0, CGFloat(innerPointerBlend.value)))
 
@@ -1006,7 +1127,18 @@ public final class PointerEngine: @unchecked Sendable {
         // tilts the rim highlight toward cursor offset on snapped buttons, or velocity on free Dot.
         var targetRimX = -0.707
         var targetRimY = 0.707
-        if isSnapped && !isBeam {
+        if let activeMol = molecularState {
+            let dx = Double(modelCursorPosition.x - activeMol.silhouette.bounds.midX)
+            let dy = -Double(modelCursorPosition.y - activeMol.silhouette.bounds.midY)
+            let mag = hypot(dx, dy)
+            if mag > 2.0 {
+                let blend = min(0.85, mag / 60.0)
+                let nx = dx / mag
+                let ny = dy / mag
+                targetRimX = (-0.707) * (1.0 - blend) + nx * blend
+                targetRimY = (0.707) * (1.0 - blend) + ny * blend
+            }
+        } else if isSnapped && !isBeam {
             let dx = Double(specOffset.x)
             let dy = -Double(specOffset.y)
             let mag = hypot(dx, dy)
@@ -1032,7 +1164,16 @@ public final class PointerEngine: @unchecked Sendable {
         let rimNorm = max(0.001, hypot(rimDirX.value, rimDirY.value))
         let rimLightDirection = CGPoint(x: rimDirX.value / rimNorm, y: rimDirY.value / rimNorm)
         let rimSpecularAlpha: CGFloat
-        if isBeam || isResizing || isCrosshair || isSpecialCursor || suppressSnappedOutline {
+        if isBeam || isResizing || isCrosshair || isSpecialCursor {
+            rimSpecularAlpha = 0.0
+        } else if molecularState != nil {
+            if configuration.pointerShapeStyle == .ipadDot && isDotLiquidGlass {
+                let baseRim: CGFloat = effectiveDarkBackground ? 0.46 : 0.44
+                rimSpecularAlpha = min(0.74, baseRim + 0.18 * clampedPressedBlend)
+            } else {
+                rimSpecularAlpha = 0.0
+            }
+        } else if suppressSnappedOutline {
             rimSpecularAlpha = 0.0
         } else if isSnapped && isLiquidGlass && configuration.specularEnabled {
             // Prominent crystalline Liquid Glass rim on snapped controls & Dock icons
@@ -1080,10 +1221,10 @@ public final class PointerEngine: @unchecked Sendable {
             highlightBlend: max(0, min(1, CGFloat(highlightBlend.value))),
             size: CGSize(width: max(1.0, width.value), height: max(1.0, height.value)),
             cornerRadius: max(0.0, CGFloat(cornerRadius.value)),
-            totalScale: silhouette == nil ? totalScale : 1,
+            totalScale: totalScale,
             intensity: max(0.0, min(1.0, CGFloat(intensity.value))),
             opacity: max(0.0, min(1.0, CGFloat(autohideOpacity.value))),
-            blurRadius: silhouette == nil ? max(0.0, CGFloat(blurRadius.value)) : 0,
+            blurRadius: max(0.0, CGFloat(blurRadius.value)),
             colorMatrix: blendedMatrix,
             isDarkBackground: effectiveDarkBackground,
             lumaMix: max(0.0, min(1.0, CGFloat(lumaMix.value))),
@@ -1100,24 +1241,25 @@ public final class PointerEngine: @unchecked Sendable {
             specialCursorBlend: clampedSpecialBlend,
             accessoryKind: effectiveAccessoryKind,
             accessoryBlend: clampedAccessoryBlend,
-            elasticScaleX: silhouette == nil ? max(0.88, min(1.14, CGFloat(elasticScaleX.value))) : 1,
-            elasticScaleY: silhouette == nil ? max(0.88, min(1.14, CGFloat(elasticScaleY.value))) : 1,
-            specularAlpha: silhouette == nil ? max(0.0, CGFloat(specularOpacity.value)) : 0,
+            elasticScaleX: max(0.88, min(1.14, CGFloat(elasticScaleX.value))),
+            elasticScaleY: max(0.88, min(1.14, CGFloat(elasticScaleY.value))),
+            specularAlpha: molecularState == nil ? max(0.0, CGFloat(specularOpacity.value)) : 0,
             specularScale: targetSpecularScale,
             specularOffset: specOffset,
             rimSpecularAlpha: rimSpecularAlpha,
             rimLightDirection: rimLightDirection,
-            liftShadowAlpha: silhouette == nil ? max(0.0, min(0.5, CGFloat(liftShadowAlpha.value))) : 0,
+            liftShadowAlpha: molecularState == nil ? max(0.0, min(0.5, CGFloat(liftShadowAlpha.value))) : 0,
             isSnapped: isSnapped,
             isBeam: isBeam,
             isCrosshair: isCrosshair,
             showCenterDot: configuration.showCenterDot && !isSnapped && !isResizing && !isCrosshair && !isSpecialCursor && configuration.pointerShapeStyle == .ipadDot,
             dotVividnessBoost: dotVividnessBoost,
-            perspectiveTiltY: silhouette == nil ? CGFloat(perspectiveTiltYSpring.value) : 0,
+            perspectiveTiltY: molecularState == nil ? CGFloat(perspectiveTiltYSpring.value) : 0,
             innerPointerOffset: specOffset,
             innerPointerAlpha: clampedInnerPointerAlpha,
             suppressSnappedOutline: suppressSnappedOutline,
-            silhouette: silhouette,
+            silhouette: molecularState?.silhouette,
+            molecular: molecularState,
             organicContourRadii: organicContourRadii
         )
 
@@ -1177,7 +1319,29 @@ public final class PointerEngine: @unchecked Sendable {
             && a.showCenterDot == b.showCenterDot
             && a.suppressSnappedOutline == b.suppressSnappedOutline
             && a.silhouette == b.silhouette
+            && Self.molecularEffectivelyEqual(a.molecular, b.molecular)
             && Self.contoursEffectivelyEqual(a.organicContourRadii, b.organicContourRadii)
+    }
+
+    private static func molecularEffectivelyEqual(_ a: MolecularRenderState?, _ b: MolecularRenderState?) -> Bool {
+        switch (a, b) {
+        case (nil, nil):
+            return true
+        case let (.some(ma), .some(mb)):
+            return ma.style == mb.style
+                && ma.silhouette == mb.silhouette
+                && ma.outgoingSilhouette == mb.outgoingSilhouette
+                && ma.isLargeSurface == mb.isLargeSurface
+                && abs(ma.progress - mb.progress) < 0.002
+                && abs(ma.outgoingOpacity - mb.outgoingOpacity) < 0.002
+                && abs(ma.focusPoint.x - mb.focusPoint.x) < 0.05
+                && abs(ma.focusPoint.y - mb.focusPoint.y) < 0.05
+                && abs(ma.dotMeltAlpha - mb.dotMeltAlpha) < 0.002
+                && abs(ma.intensity - mb.intensity) < 0.002
+                && abs(ma.rimOpacity - mb.rimOpacity) < 0.002
+        default:
+            return false
+        }
     }
 
     private static func contoursEffectivelyEqual(_ a: [CGFloat]?, _ b: [CGFloat]?) -> Bool {

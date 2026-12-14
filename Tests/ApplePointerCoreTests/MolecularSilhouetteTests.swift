@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import Testing
 
 @testable import ApplePointerCore
@@ -21,20 +22,92 @@ struct MolecularSilhouetteTests {
         }
         let engine = PointerEngine(initialPosition: point, timestamp: 1)
         engine.updateHitTarget(target, at: 1)
-        for i in 1...10 {
+        let firstFrame = engine.step(dt: 1.0 / 120, timestamp: 1 + 1.0 / 120)
+        let firstMol = try #require(firstFrame.molecular)
+        #expect(firstMol.silhouette == target.silhouette)
+        #expect(firstMol.progress > 0 && firstMol.progress < 0.5)
+        #expect(firstMol.dotMeltAlpha > 0 || firstFrame.pointerShapeStyle == .appleMouse)
+
+        var settled = firstFrame
+        for i in 2...60 {
             let now = 1 + Double(i) / 120
-            engine.updatePointerPosition(CGPoint(x: -650 + i * 3, y: 110), timestamp: now)
-            let state = engine.step(dt: 1.0 / 120, timestamp: now)
-            #expect(state.center == CGPoint(x: -650, y: 150))
-            #expect(state.size == target.rect.size)
-            #expect(state.silhouette == target.silhouette)
-            #expect(state.elasticScaleX == 1 && state.elasticScaleY == 1 && state.totalScale == 1)
+            engine.updatePointerPosition(CGPoint(x: -650 + min(i, 10) * 3, y: 110), timestamp: now)
+            settled = engine.step(dt: 1.0 / 120, timestamp: now)
+            #expect(settled.silhouette == target.silhouette)
         }
+        #expect((settled.molecular?.progress ?? 0) > 0.95)
+
         let gap = CGPoint(x: -630, y: 170)
-        engine.updatePointerPosition(gap, timestamp: 1.1)
-        engine.updateHitTarget(target, at: 1.11)
-        let free = engine.step(dt: 1.0 / 120, timestamp: 1.12)
-        #expect(!free.isSnapped && free.silhouette == nil && free.center == gap)
+        engine.updatePointerPosition(gap, timestamp: 1.6)
+        engine.updateHitTarget(nil, at: 1.61)
+        let draining = engine.step(dt: 1.0 / 120, timestamp: 1.62)
+        #expect(!draining.isSnapped)
+        #expect(draining.molecular != nil && (draining.molecular?.progress ?? 1) < (settled.molecular?.progress ?? 1))
+
+        var free = draining
+        for i in 1...90 {
+            free = engine.step(dt: 1.0 / 120, timestamp: 1.62 + Double(i) / 120)
+        }
+        #expect(!free.isSnapped && free.molecular == nil && free.silhouette == nil)
+    }
+
+    @Test func smoothCrossflowAndLargeSurfaceMiniDot() throws {
+        let smallPoint = CGPoint(x: -650, y: 110)
+        let smallTarget = try #require(Burette3DTargetParser.parse(token: shape, hostFrame: host, point: smallPoint))
+        let largeToken = "buret-pt-v3-surf-1000-1000-3500-1000-3500-5000-1000-5000"
+        let largePoint = CGPoint(x: -550, y: 180)
+        let largeTarget = try #require(Burette3DTargetParser.parse(token: largeToken, hostFrame: host, point: largePoint))
+        #expect((largeTarget.silhouette?.span ?? 0) >= 200)
+
+        var config = PointerConfiguration(
+            pointerShapeStyle: .ipadDot,
+            molecularSnapStyle: .localDrop,
+            molecularFlowDuration: 0.22,
+            molecularMiniDotEnabled: true,
+            molecularMiniDotThreshold: 120
+        )
+        let engine = PointerEngine(initialPosition: smallPoint, timestamp: 1, configuration: config)
+        engine.updateHitTarget(smallTarget, at: 1)
+        var state = engine.step(dt: 1.0 / 60, timestamp: 1.02)
+        for i in 2...30 {
+            state = engine.step(dt: 1.0 / 60, timestamp: 1 + Double(i) / 60)
+        }
+        #expect(state.molecular?.isLargeSurface == false)
+        #expect(state.innerPointerAlpha < 0.05)
+
+        engine.updatePointerPosition(largePoint, timestamp: 2.0)
+        engine.updateHitTarget(largeTarget, at: 2.0)
+        let switching = engine.step(dt: 1.0 / 60, timestamp: 2.02)
+        #expect(switching.molecular?.outgoingSilhouette == smallTarget.silhouette)
+        #expect((switching.molecular?.outgoingOpacity ?? 0) > 0.1)
+
+        for i in 2...45 {
+            state = engine.step(dt: 1.0 / 60, timestamp: 2 + Double(i) / 60)
+        }
+        #expect(state.molecular?.isLargeSurface == true)
+        #expect(state.innerPointerAlpha > 0.85)
+
+        config.molecularMiniDotEnabled = false
+        engine.configuration = config
+        for i in 1...45 {
+            state = engine.step(dt: 1.0 / 60, timestamp: 3 + Double(i) / 60)
+        }
+        #expect(state.innerPointerAlpha < 0.05)
+    }
+
+    @Test func smoothedPathAndConfigurationDefaults() throws {
+        let point = CGPoint(x: -650, y: 110)
+        let target = try #require(Burette3DTargetParser.parse(token: shape, hostFrame: host, point: point))
+        let smooth = try #require(target.silhouette?.smoothedLayerPath(iterations: 2))
+        #expect(!smooth.isEmpty)
+        #expect(smooth.contains(CGPoint(x: 50, y: 90), using: .evenOdd))
+        #expect(!smooth.contains(CGPoint(x: 20, y: 80), using: .evenOdd))
+
+        let legacyJSON = Data("{\"enabled\":true,\"pointerShapeStyle\":\"ipadDot\"}".utf8)
+        let decoded = try JSONDecoder().decode(PointerConfiguration.self, from: legacyJSON)
+        #expect(decoded.molecularSnapStyle == .focusVeil)
+        #expect(decoded.molecularMiniDotEnabled == true)
+        #expect(decoded.molecularMiniDotThreshold == PointerConfiguration.defaultMolecularMiniDotThreshold)
     }
 
     @Test func renderedProteinFragmentAndDrag() throws {

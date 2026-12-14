@@ -45,6 +45,51 @@ public struct MolecularSilhouette: Equatable, Sendable {
         return path
     }
 
+    public var span: CGFloat {
+        max(bounds.width, bounds.height)
+    }
+
+    public func maxRadius(from point: CGPoint) -> CGFloat {
+        let dx = max(abs(point.x - bounds.minX), abs(bounds.maxX - point.x))
+        let dy = max(abs(point.y - bounds.minY), abs(bounds.maxY - point.y))
+        return hypot(dx, dy)
+    }
+
+    public func smoothedLayerPath(iterations: Int = 2) -> CGPath {
+        let path = CGMutablePath()
+        let passes = max(0, min(3, iterations))
+        for ring in rings {
+            var pts = ring.map { CGPoint(x: $0.x - bounds.minX, y: bounds.maxY - $0.y) }
+            guard pts.count >= 3 else {
+                path.addLines(between: pts)
+                path.closeSubpath()
+                continue
+            }
+            for _ in 0..<passes {
+                var next: [CGPoint] = []
+                next.reserveCapacity(pts.count * 2)
+                let count = pts.count
+                for i in 0..<count {
+                    let a = pts[i]
+                    let b = pts[(i + 1) % count]
+                    next.append(CGPoint(x: a.x * 0.75 + b.x * 0.25, y: a.y * 0.75 + b.y * 0.25))
+                    next.append(CGPoint(x: a.x * 0.25 + b.x * 0.75, y: a.y * 0.25 + b.y * 0.75))
+                }
+                pts = next
+            }
+            let n = pts.count
+            let lastMid = CGPoint(x: (pts[n - 1].x + pts[0].x) * 0.5, y: (pts[n - 1].y + pts[0].y) * 0.5)
+            path.move(to: lastMid)
+            for i in 0..<n {
+                let next = pts[(i + 1) % n]
+                let mid = CGPoint(x: (pts[i].x + next.x) * 0.5, y: (pts[i].y + next.y) * 0.5)
+                path.addQuadCurve(to: mid, control: pts[i])
+            }
+            path.closeSubpath()
+        }
+        return path
+    }
+
     func accepts(_ point: CGPoint, tolerance: CGFloat) -> Bool {
         guard bounds.insetBy(dx: -tolerance, dy: -tolerance).contains(point) else { return false }
         let local = CGPoint(x: point.x - bounds.minX, y: bounds.maxY - point.y)

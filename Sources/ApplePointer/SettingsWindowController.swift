@@ -92,6 +92,93 @@ struct PointerStyleCard: View {
     }
 }
 
+struct MolecularSnapCard: View {
+    let style: MolecularSnapStyle
+    let isSelected: Bool
+    let action: () -> Void
+
+    private func ribbonPath(in rect: CGRect) -> Path {
+        var p = Path()
+        let w = rect.width
+        let h = rect.height
+        p.move(to: CGPoint(x: w * 0.14, y: h * 0.72))
+        p.addCurve(
+            to: CGPoint(x: w * 0.86, y: h * 0.28),
+            control1: CGPoint(x: w * 0.36, y: h * 0.18),
+            control2: CGPoint(x: w * 0.64, y: h * 0.82)
+        )
+        return p
+    }
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                GeometryReader { geo in
+                    let rect = CGRect(origin: .zero, size: geo.size)
+                    let ribbon = ribbonPath(in: rect)
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(Color.primary.opacity(isSelected ? 0.08 : 0.04))
+
+                        ribbon.stroke(Color.primary.opacity(0.18), style: StrokeStyle(lineWidth: 7, lineCap: .round))
+
+                        switch style {
+                        case .localDrop:
+                            ribbon
+                                .stroke(Color.accentColor.opacity(0.85), style: StrokeStyle(lineWidth: 8, lineCap: .round))
+                                .mask(
+                                    RadialGradient(
+                                        colors: [.white, .white.opacity(0.6), .clear],
+                                        center: .center,
+                                        startRadius: 2,
+                                        endRadius: 18
+                                    )
+                                )
+                        case .focusVeil:
+                            ribbon.stroke(Color.accentColor.opacity(0.28), style: StrokeStyle(lineWidth: 8, lineCap: .round))
+                            ribbon
+                                .stroke(Color.accentColor.opacity(0.85), style: StrokeStyle(lineWidth: 8, lineCap: .round))
+                                .mask(
+                                    RadialGradient(
+                                        colors: [.white, .white.opacity(0.4), .clear],
+                                        center: .center,
+                                        startRadius: 2,
+                                        endRadius: 17
+                                    )
+                                )
+                        case .softContour:
+                            ribbon.stroke(Color.accentColor.opacity(0.42), style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                            ribbon.stroke(Color.white.opacity(0.72), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                        case .smoothFull:
+                            ribbon.stroke(Color.accentColor.opacity(0.62), style: StrokeStyle(lineWidth: 8, lineCap: .round))
+                        }
+                    }
+                }
+                .frame(height: 40)
+
+                Text(style.displayName)
+                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(isSelected ? .primary : .secondary)
+                    .lineLimit(1)
+            }
+            .padding(6)
+            .frame(maxWidth: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(isSelected ? Color.primary.opacity(0.06) : Color.clear)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(
+                        isSelected ? Color.accentColor.opacity(0.85) : Color.primary.opacity(0.10),
+                        lineWidth: isSelected ? 1.5 : 1.0
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 struct SettingsRootView: View {
     @ObservedObject var controller: PointerController
     @State private var selectedSection: SettingsSection = .pointer
@@ -132,7 +219,7 @@ struct SettingsRootView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: 540, height: 536)
+        .frame(width: 540, height: 580)
     }
 
     private var headerBar: some View {
@@ -289,6 +376,53 @@ struct SettingsRootView: View {
                 }
             }
 
+            Section("Molecules") {
+                HStack(spacing: 8) {
+                    ForEach(MolecularSnapStyle.allCases) { style in
+                        MolecularSnapCard(
+                            style: style,
+                            isSelected: controller.configuration.molecularSnapStyle == style
+                        ) {
+                            controller.configuration.molecularSnapStyle = style
+                        }
+                    }
+                }
+                .padding(.vertical, 2)
+
+                LabeledContent("Flow Smoothness") {
+                    HStack(spacing: 10) {
+                        Slider(
+                            value: $controller.configuration.molecularFlowDuration,
+                            in: PointerConfiguration.molecularFlowDurationRange,
+                            step: 0.02
+                        )
+                        .frame(width: 180)
+                        Text("\(Int(round(controller.configuration.molecularFlowDuration * 1000.0))) ms")
+                            .font(.body.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .frame(width: 52, alignment: .trailing)
+                    }
+                }
+
+                Toggle("Large Surface Mini-Dot", isOn: $controller.configuration.molecularMiniDotEnabled)
+                if controller.configuration.molecularMiniDotEnabled {
+                    LabeledContent("Mini-Dot Threshold") {
+                        HStack(spacing: 10) {
+                            Slider(
+                                value: $controller.configuration.molecularMiniDotThreshold,
+                                in: PointerConfiguration.molecularMiniDotThresholdRange,
+                                step: 5.0
+                            )
+                            .frame(width: 180)
+                            Text("\(Int(round(controller.configuration.molecularMiniDotThreshold))) pt")
+                                .font(.body.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .frame(width: 52, alignment: .trailing)
+                        }
+                    }
+                }
+            }
+
             Section("Typing") {
                 Toggle("Smooth Typing Caret", isOn: $controller.configuration.smoothTypingCaretEnabled)
                     .help("VS Code-style smooth gliding and breathing text cursor while typing")
@@ -409,7 +543,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
         let host = NSHostingController(rootView: SettingsRootView(controller: pointerController))
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 540, height: 536),
+            contentRect: NSRect(x: 0, y: 0, width: 540, height: 580),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false
