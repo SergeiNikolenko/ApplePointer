@@ -470,3 +470,71 @@ public enum IPadAccessoryPaths {
     }
 }
 
+public enum IPadArrowPath {
+    public static let tipHotspotOffset = CGPoint(x: 1.5, y: 1.5)
+
+    public static func makeUIKitPath() -> CGPath {
+        let p = CGMutablePath()
+        p.move(to: CGPoint(x: 1.5, y: 0.0))
+        p.addCurve(
+            to: CGPoint(x: 2.57848, y: 0.457467),
+            control1: CGPoint(x: 1.90664, y: 0.0),
+            control2: CGPoint(x: 2.29586, y: 0.165097)
+        )
+        p.addLine(to: CGPoint(x: 12.0422, y: 10.2475))
+        p.addCurve(
+            to: CGPoint(x: 12.0063, y: 12.3686),
+            control1: CGPoint(x: 12.618, y: 10.8432),
+            control2: CGPoint(x: 12.6019, y: 11.7928)
+        )
+        p.addCurve(
+            to: CGPoint(x: 10.9637, y: 12.7901),
+            control1: CGPoint(x: 11.7266, y: 12.6389),
+            control2: CGPoint(x: 11.3528, y: 12.7901)
+        )
+        p.addLine(to: CGPoint(x: 6.58348, y: 12.7901))
+        p.addCurve(
+            to: CGPoint(x: 5.56989, y: 13.1843),
+            control1: CGPoint(x: 6.20819, y: 12.7901),
+            control2: CGPoint(x: 5.84653, y: 12.9307)
+        )
+        p.addLine(to: CGPoint(x: 2.51359, y: 15.9859))
+        p.addCurve(
+            to: CGPoint(x: 0.394269, y: 15.8938),
+            control1: CGPoint(x: 1.90291, y: 16.5457),
+            control2: CGPoint(x: 0.954057, y: 16.5045)
+        )
+        p.addCurve(
+            to: CGPoint(x: 0.0, y: 14.8802),
+            control1: CGPoint(x: 0.140678, y: 15.6172),
+            control2: CGPoint(x: 0.0, y: 15.2555)
+        )
+        p.addLine(to: CGPoint(x: 0.0, y: 1.5))
+        p.addCurve(
+            to: CGPoint(x: 1.5, y: 0.0),
+            control1: CGPoint(x: 0.0, y: 0.671573),
+            control2: CGPoint(x: 0.671573, y: 0.0)
+        )
+        p.closeSubpath()
+        return p.copy() ?? p
+    }
+
+    public static let boundingSize: CGSize = makeUIKitPath().boundingBoxOfPath.size
+
+    public static func makeAppKitPath() -> CGPath {
+        let uiPath = makeUIKitPath()
+        var flip = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: boundingSize.height)
+        return uiPath.copy(using: &flip) ?? uiPath
+    }
+
+    public static let appKitTip = CGPoint(
+        x: tipHotspotOffset.x,
+        y: boundingSize.height - tipHotspotOffset.y
+    )
+
+    public static let appKitAnchorPoint = CGPoint(
+        x: appKitTip.x / boundingSize.width,
+        y: appKitTip.y / boundingSize.height
+    )
+}
+

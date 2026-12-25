@@ -569,7 +569,11 @@ final class OverlayWindowController {
         private let molecularGlassCache = MolecularGlassCache()
         private let activeMolecularGroup: MolecularGlassGroup
         private let outgoingMolecularGroup: MolecularGlassGroup
-        let arrowImageLayer: CAShapeLayer
+        let arrowContainerLayer: CALayer
+        let arrowBackdropClipLayer: CALayer
+        let arrowBackdropLayer: CALayer?
+        let arrowFallbackLayer: CALayer
+        let arrowRimLayer: CAShapeLayer
 
         // 3. Authentic iPadOS Translucent Resize Cursor (CABackdropLayer + UIPointerAccessory) used in both Dot & Mouse modes
         let ipadResizeContainerLayer: CALayer
@@ -600,6 +604,8 @@ final class OverlayWindowController {
         let accessoryRimLayer: CAShapeLayer
 
         private var lastAppliedMatrix: PointerColorMatrix?
+        private var lastArrowMatrix: PointerColorMatrix?
+        private var isArrowBackdropEnabled = false
         private var lastIPadResizeMatrix: PointerColorMatrix?
         private var lastIPadCrosshairMatrix: PointerColorMatrix?
         private var lastIPadSpecialMatrix: PointerColorMatrix?
@@ -707,6 +713,7 @@ final class OverlayWindowController {
             var createdBackdrop: CALayer?
             var createdLumaBackdrop: CALayer?
             var createdFallback: CALayer?
+            var createdArrowBackdrop: CALayer?
             var createdIPadResizeBackdrop: CALayer?
             var createdIPadCrosshairBackdrop: CALayer?
             var createdIPadSpecialBackdrop: CALayer?
@@ -808,6 +815,9 @@ final class OverlayWindowController {
                 }
                 createdIPadSpecialBackdrop = makeGlyphBackdrop(groupName: "ApplePointerSpecialBackdrop")
                 createdAccessoryBackdrop = makeGlyphBackdrop(groupName: "ApplePointerAccessoryBackdrop")
+                let arrowBackdrop = makeGlyphBackdrop(groupName: "ApplePointerArrowBackdrop")
+                arrowBackdrop.setValue(false, forKey: "enabled")
+                createdArrowBackdrop = arrowBackdrop
 
                 fputs("[ApplePointer] Overlay screen=\(screen.frame) level=\(panel.level.rawValue) CABackdropLayer+CAFilter(colorMatrix=\(cmFilter != nil)) + lumaBackdrop initialized\n", stderr)
                 fflush(stderr)
@@ -835,6 +845,7 @@ final class OverlayWindowController {
             self.fallbackTintLayer = createdFallback
             self.dotVividTintLayer = dotVividTint
             self.beamContrastLayer = beamContrast
+            self.arrowBackdropLayer = createdArrowBackdrop
             self.ipadResizeBackdropLayer = createdIPadResizeBackdrop
             self.ipadCrosshairBackdropLayer = createdIPadCrosshairBackdrop
             self.ipadSpecialBackdropLayer = createdIPadSpecialBackdrop
@@ -867,8 +878,48 @@ final class OverlayWindowController {
             rootLayer.addSublayer(container)
 
             self.glass = PointerGlass(container: container, scale: screen.backingScaleFactor)
-            let arrowLayer = PadArrow.makeLayer()
-            rootLayer.addSublayer(arrowLayer)
+            let arrowSize = PadArrow.size
+            let arrowScale = max(4.0, screen.backingScaleFactor)
+            let arrowContainer = CALayer()
+            arrowContainer.bounds = CGRect(origin: .zero, size: arrowSize)
+            arrowContainer.anchorPoint = PadArrow.anchorPoint
+            arrowContainer.zPosition = 110
+            arrowContainer.isHidden = true
+            arrowContainer.actions = Self.disabledLayerActions
+
+            let arrowClip = CALayer()
+            arrowClip.frame = CGRect(origin: .zero, size: arrowSize)
+            arrowClip.actions = Self.disabledLayerActions
+            let arrowMask = CAShapeLayer()
+            arrowMask.frame = CGRect(origin: .zero, size: arrowSize)
+            arrowMask.fillColor = NSColor.white.cgColor
+            arrowMask.path = PadArrow.outline
+            arrowMask.contentsScale = arrowScale
+            arrowMask.actions = Self.disabledLayerActions
+            arrowClip.mask = arrowMask
+
+            if let createdArrowBackdrop {
+                createdArrowBackdrop.frame = CGRect(origin: .zero, size: arrowSize)
+                createdArrowBackdrop.contentsScale = arrowScale
+                arrowClip.addSublayer(createdArrowBackdrop)
+            }
+
+            let arrowFallback = CALayer()
+            arrowFallback.frame = CGRect(origin: .zero, size: arrowSize)
+            arrowFallback.isHidden = createdArrowBackdrop != nil
+            arrowFallback.actions = Self.disabledLayerActions
+            arrowClip.addSublayer(arrowFallback)
+            arrowContainer.addSublayer(arrowClip)
+
+            let arrowRim = CAShapeLayer()
+            arrowRim.frame = CGRect(origin: .zero, size: arrowSize)
+            arrowRim.path = PadArrow.outline
+            arrowRim.fillColor = nil
+            arrowRim.lineJoin = .round
+            arrowRim.contentsScale = arrowScale
+            arrowRim.actions = Self.disabledLayerActions
+            arrowContainer.addSublayer(arrowRim)
+            rootLayer.addSublayer(arrowContainer)
 
             // 3. Authentic iPadOS Translucent Resize Cursor layer (CABackdropLayer + UIPointerAccessory)
             let ipadResizeSize = IPadResizePaths.canvasSize
@@ -1055,7 +1106,10 @@ final class OverlayWindowController {
             self.axCenterDotLayer = centerDot
             self.smoothCaretLayer = caretLayer
             self.innerPointerLayer = innerDot
-            self.arrowImageLayer = arrowLayer
+            self.arrowContainerLayer = arrowContainer
+            self.arrowBackdropClipLayer = arrowClip
+            self.arrowFallbackLayer = arrowFallback
+            self.arrowRimLayer = arrowRim
             self.ipadResizeContainerLayer = ipadResizeContainer
             self.ipadResizeBackdropClipLayer = ipadResizeClip
             self.ipadResizeMaskLayer = ipadResizeMask
@@ -1084,8 +1138,12 @@ final class OverlayWindowController {
             if !pointerContainerLayer.isHidden {
                 pointerContainerLayer.isHidden = true
             }
-            if !arrowImageLayer.isHidden {
-                arrowImageLayer.isHidden = true
+            if !arrowContainerLayer.isHidden {
+                arrowContainerLayer.isHidden = true
+            }
+            if isArrowBackdropEnabled {
+                arrowBackdropLayer?.setValue(false, forKey: "enabled")
+                isArrowBackdropEnabled = false
             }
             if !ipadResizeContainerLayer.isHidden {
                 ipadResizeContainerLayer.isHidden = true
@@ -1429,17 +1487,60 @@ final class OverlayWindowController {
             }
 
             let arrowOpacity = state.opacity * state.arrowBlend
-            arrowImageLayer.isHidden = arrowOpacity <= 0.005
-            if !arrowImageLayer.isHidden {
+            let showArrow = arrowOpacity > 0.005
+            arrowContainerLayer.isHidden = !showArrow
+            if showArrow {
                 let scale = state.pointerSizeMultiplier * state.totalScale * (0.84 + 0.16 * state.arrowBlend)
-                arrowImageLayer.position = tip
-                arrowImageLayer.transform = CATransform3DMakeScale(scale, scale, 1)
-                arrowImageLayer.opacity = Float(arrowOpacity)
-                let light = state.isDarkBackground
-                let solid = state.highContrast || isProtectedBackdrop || !isLiquidGlass
-                arrowImageLayer.fillColor = NSColor(white: light ? 0.99 : 0.07, alpha: solid ? 1 : 0.79).cgColor
-                arrowImageLayer.strokeColor = NSColor(white: light ? 0 : 1, alpha: solid ? 1 : 0.9).cgColor
-                arrowImageLayer.lineWidth = state.highContrast ? 1.8 : 1.15
+                arrowContainerLayer.position = tip
+                arrowContainerLayer.transform = CATransform3DMakeScale(scale, scale, 1)
+                arrowContainerLayer.opacity = Float(arrowOpacity)
+
+                let t = state.lumaMix
+                let useFallback = arrowBackdropLayer == nil
+                    || isProtectedBackdrop
+                    || NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+                let materialAlpha: CGFloat = state.highContrast
+                    ? 1.0
+                    : ApplePointerConstants.Material.materialAlphaDot
+                arrowBackdropClipLayer.opacity = Float(materialAlpha)
+
+                if useFallback {
+                    if isArrowBackdropEnabled {
+                        arrowBackdropLayer?.setValue(false, forKey: "enabled")
+                        isArrowBackdropEnabled = false
+                    }
+                    arrowBackdropLayer?.isHidden = true
+                    arrowFallbackLayer.isHidden = false
+                    let grayWhite: CGFloat = 0.44 + (0.88 - 0.44) * t
+                    let grayAlpha: CGFloat = state.highContrast ? 0.96 : 0.85
+                    arrowFallbackLayer.backgroundColor = NSColor(white: grayWhite, alpha: grayAlpha).cgColor
+                } else {
+                    arrowFallbackLayer.isHidden = true
+                    arrowBackdropLayer?.isHidden = false
+                    if !isArrowBackdropEnabled {
+                        arrowBackdropLayer?.setValue(true, forKey: "enabled")
+                        isArrowBackdropEnabled = true
+                    }
+                    if let arrowBackdropLayer, state.arrowColorMatrix != lastArrowMatrix {
+                        arrowBackdropLayer.setValue(
+                            state.arrowColorMatrix.asNSValue(),
+                            forKeyPath: "filters.colorMatrix.inputColorMatrix"
+                        )
+                        lastArrowMatrix = state.arrowColorMatrix
+                    }
+                }
+
+                arrowRimLayer.isHidden = !state.highContrast
+                if state.highContrast {
+                    arrowRimLayer.strokeColor = NSColor(
+                        white: state.isDarkBackground ? 0.0 : 1.0,
+                        alpha: 0.72
+                    ).cgColor
+                    arrowRimLayer.lineWidth = 1.0
+                }
+            } else if isArrowBackdropEnabled {
+                arrowBackdropLayer?.setValue(false, forKey: "enabled")
+                isArrowBackdropEnabled = false
             }
 
             let resizeOpacity = state.opacity * state.resizeBlend

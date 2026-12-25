@@ -63,8 +63,7 @@ struct PointerStyleCard: View {
                         }
                     } else {
                         Path(PadArrow.outline)
-                            .fill(.primary.opacity(liquidGlass ? 0.79 : 1))
-                            .overlay(Path(PadArrow.outline).stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 1.15))
+                            .fill(Color.primary.opacity(liquidGlass ? 0.48 : 0.56))
                             .frame(width: PadArrow.size.width, height: PadArrow.size.height)
                             .scaleEffect(x: 1, y: -1)
                     }
@@ -319,6 +318,8 @@ struct SettingsRootView: View {
                 Toggle("Liquid Glass", isOn: $controller.configuration.liquidGlassEnabled)
                 if !isMouseStyle {
                     Toggle("Glass Dot", isOn: $controller.configuration.dotLiquidGlassEnabled)
+                } else {
+                    Toggle("Morph Into Controls", isOn: $controller.configuration.morphArrowIntoControls)
                 }
                 Toggle(
                     (controller.configuration.liquidGlassEnabled || (!isMouseStyle && controller.configuration.dotLiquidGlassEnabled)) ? "Glass Sheen & Rim" : "Highlight Specular",

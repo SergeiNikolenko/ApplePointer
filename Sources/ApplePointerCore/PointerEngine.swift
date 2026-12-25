@@ -897,7 +897,8 @@ public final class PointerEngine: @unchecked Sendable {
         }
 
         let onDock = isSnapped && activeTarget?.isDockItem == true
-        let targetArrowBlend: Double = (!onDock && configuration.pointerShapeStyle == .appleMouse && !isBeam && !isResizing && !isCrosshair && !isSpecialCursor) ? 1.0 : 0.0
+        let hideArrowForControlMorph = isSnapped && !isBeam && configuration.morphArrowIntoControls
+        let targetArrowBlend: Double = (!onDock && !hideArrowForControlMorph && configuration.pointerShapeStyle == .appleMouse && !isBeam && !isResizing && !isCrosshair && !isSpecialCursor) ? 1.0 : 0.0
         highlightBlend.step(to: isSnapped && !isBeam ? 1.0 : 0.0, dt: dt, parameters: ApplePointerConstants.Springs.standardShape)
         let targetResizeBlend: Double = isResizing ? 1.0 : 0.0
         let targetCrosshairBlend: Double = isCrosshair ? 1.0 : 0.0
@@ -976,6 +977,45 @@ public final class PointerEngine: @unchecked Sendable {
         lumaMix.step(to: effectiveDarkBackground ? 1.0 : 0.0, dt: dt, parameters: lumaSpring)
 
         let blendedMatrix: PointerColorMatrix
+        func makeAdaptivePointerMatrix(preset: MaterialPreset, allowPressBoost: Bool) -> PointerColorMatrix {
+            let lightMatrix = PointerColorMatrix.resolve(
+                preset: preset,
+                isDarkBackground: false,
+                highContrast: configuration.highContrast
+            )
+            let darkMatrix = PointerColorMatrix.resolve(
+                preset: preset,
+                isDarkBackground: true,
+                highContrast: configuration.highContrast
+            )
+            var matrix = PointerColorMatrix.lerp(lightMatrix, darkMatrix, t: Float(lumaMix.value))
+            if allowPressBoost && clampedPressedBlend > 0.001 {
+                if !configuration.highContrast {
+                    let lightHC = PointerColorMatrix.resolve(
+                        preset: preset,
+                        isDarkBackground: false,
+                        highContrast: true
+                    )
+                    let darkHC = PointerColorMatrix.resolve(
+                        preset: preset,
+                        isDarkBackground: true,
+                        highContrast: true
+                    )
+                    let hcMatrix = PointerColorMatrix.lerp(lightHC, darkHC, t: Float(lumaMix.value))
+                    matrix = PointerColorMatrix.lerp(matrix, hcMatrix, t: Float(clampedPressedBlend * 0.65))
+                }
+                matrix = matrix.applyingPressedContrast(
+                    isDarkBackground: effectiveDarkBackground,
+                    isSnapped: false,
+                    amount: Float(clampedPressedBlend)
+                )
+            }
+            return matrix
+        }
+        let arrowColorMatrix = makeAdaptivePointerMatrix(
+            preset: configuration.materialPreset,
+            allowPressBoost: true
+        )
         if isSnapped && !isBeam {
             let effectiveHighlightContrast = Float(highlightContrast + (configuration.highContrast ? 0.30 : 0.0))
             let lightOverlay = PointerColorMatrix.contentOverlayLightBackground.applyingHighlightContrast(
@@ -1001,39 +1041,10 @@ public final class PointerEngine: @unchecked Sendable {
             let freePreset: MaterialPreset = isFreeDot
                 ? (isDotLiquidGlass ? .liquidGlass : .classicIPadOS)
                 : configuration.materialPreset
-            let lightMatrix = PointerColorMatrix.resolve(
+            blendedMatrix = makeAdaptivePointerMatrix(
                 preset: freePreset,
-                isDarkBackground: false,
-                highContrast: configuration.highContrast
+                allowPressBoost: !isBeam
             )
-            let darkMatrix = PointerColorMatrix.resolve(
-                preset: freePreset,
-                isDarkBackground: true,
-                highContrast: configuration.highContrast
-            )
-            var baseFree = PointerColorMatrix.lerp(lightMatrix, darkMatrix, t: Float(lumaMix.value))
-            if !isBeam && clampedPressedBlend > 0.001 {
-                if !configuration.highContrast {
-                    let lightHC = PointerColorMatrix.resolve(
-                        preset: freePreset,
-                        isDarkBackground: false,
-                        highContrast: true
-                    )
-                    let darkHC = PointerColorMatrix.resolve(
-                        preset: freePreset,
-                        isDarkBackground: true,
-                        highContrast: true
-                    )
-                    let hcMatrix = PointerColorMatrix.lerp(lightHC, darkHC, t: Float(lumaMix.value))
-                    baseFree = PointerColorMatrix.lerp(baseFree, hcMatrix, t: Float(clampedPressedBlend * 0.65))
-                }
-                baseFree = baseFree.applyingPressedContrast(
-                    isDarkBackground: effectiveDarkBackground,
-                    isSnapped: false,
-                    amount: Float(clampedPressedBlend)
-                )
-            }
-            blendedMatrix = baseFree
         }
 
         // 7. Pressed scale
@@ -1295,6 +1306,7 @@ public final class PointerEngine: @unchecked Sendable {
             opacity: max(0.0, min(1.0, CGFloat(autohideOpacity.value))),
             blurRadius: max(0.0, CGFloat(blurRadius.value)),
             colorMatrix: blendedMatrix,
+            arrowColorMatrix: arrowColorMatrix,
             isDarkBackground: effectiveDarkBackground,
             lumaMix: max(0.0, min(1.0, CGFloat(lumaMix.value))),
             pointerShapeStyle: configuration.pointerShapeStyle,
@@ -1373,6 +1385,8 @@ public final class PointerEngine: @unchecked Sendable {
             && abs(a.dotVividnessBoost - b.dotVividnessBoost) < 0.002
             && abs(a.colorMatrix.m15 - b.colorMatrix.m15) < 0.001
             && abs(a.colorMatrix.m45 - b.colorMatrix.m45) < 0.001
+            && abs(a.arrowColorMatrix.m15 - b.arrowColorMatrix.m15) < 0.001
+            && abs(a.arrowColorMatrix.m45 - b.arrowColorMatrix.m45) < 0.001
             && abs(a.perspectiveTiltY - b.perspectiveTiltY) < 0.002
             && abs(a.innerPointerAlpha - b.innerPointerAlpha) < 0.002
             && (a.innerPointerAlpha < 0.01 || (abs(a.innerPointerOffset.x - b.innerPointerOffset.x) < 0.05 && abs(a.innerPointerOffset.y - b.innerPointerOffset.y) < 0.05))
