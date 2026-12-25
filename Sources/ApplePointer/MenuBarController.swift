@@ -127,6 +127,12 @@ struct MenuBarPopoverView: View {
                         symbol: "circle.lefthalf.filled",
                         isOn: $controller.configuration.dotLiquidGlassEnabled
                     )
+                } else {
+                    quickToggleRow(
+                        title: "Morph Into Controls",
+                        symbol: "rectangle.dashed",
+                        isOn: $controller.configuration.morphArrowIntoControls
+                    )
                 }
                 quickToggleRow(
                     title: "Magnetic Snap",

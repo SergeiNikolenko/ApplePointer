@@ -742,21 +742,22 @@ struct ApplePointerCoreTests {
 
     @Test("Per-type pointer sizes, exact Apple pointerMatrix + Increase Contrast over buttons, zero-slip menuItem, and screenshot crosshair")
     func perTypeSizesAppleContrastMenuItemAndCrosshair() {
-        // Dot can shrink down to 0.5x (~10pt), while Mouse clamps at >= 1.0x
         var cfg = PointerConfiguration(
             pointerShapeStyle: .ipadDot,
-            dotSizeMultiplier: 0.55,
+            dotSizeMultiplier: 0.35,
             mouseSizeMultiplier: 0.60
         )
-        #expect(abs(cfg.dotSizeMultiplier - 0.55) < 1e-6)
-        #expect(abs(cfg.mouseSizeMultiplier - 1.00) < 1e-6)
-        #expect(abs(cfg.activeSizeMultiplier - 0.55) < 1e-6)
+        #expect(abs(cfg.dotSizeMultiplier - 0.35) < 1e-6)
+        #expect(abs(cfg.mouseSizeMultiplier - 0.60) < 1e-6)
+        #expect(abs(cfg.activeSizeMultiplier - 0.35) < 1e-6)
+        #expect(abs(PointerConfiguration.clampDotSize(0.10) - 0.30) < 1e-6)
+        #expect(abs(PointerConfiguration.clampMouseSize(0.20) - 0.40) < 1e-6)
 
         cfg.pointerShapeStyle = .appleMouse
-        #expect(abs(cfg.activeSizeMultiplier - 1.00) < 1e-6)
+        #expect(abs(cfg.activeSizeMultiplier - 0.60) < 1e-6)
         cfg.pointerSizeMultiplier = 1.45
         #expect(abs(cfg.mouseSizeMultiplier - 1.45) < 1e-6)
-        #expect(abs(cfg.dotSizeMultiplier - 0.55) < 1e-6)
+        #expect(abs(cfg.dotSizeMultiplier - 0.35) < 1e-6)
 
         let engine = PointerEngine(initialPosition: CGPoint(x: 100, y: 100), timestamp: 0.0, configuration: cfg)
         engine.updateBackgroundLuma(0.15) // dark background
@@ -1835,5 +1836,97 @@ struct ApplePointerCoreTests {
             domRadius: nil
         )
         #expect(handleRadius == 8.0)
+    }
+
+    @Test("iPad arrow path matches exact compact iPadOS pointer geometry and hotspot")
+    func ipadArrowPathMatchesExactGeometry() {
+        let size = IPadArrowPath.boundingSize
+        #expect(abs(size.width - 12.46) < 0.2)
+        #expect(abs(size.height - 16.38) < 0.2)
+        #expect(IPadArrowPath.tipHotspotOffset == CGPoint(x: 1.5, y: 1.5))
+        #expect(IPadArrowPath.makeUIKitPath().contains(IPadArrowPath.tipHotspotOffset))
+        #expect(IPadArrowPath.makeAppKitPath().contains(IPadArrowPath.appKitTip))
+        #expect(IPadArrowPath.appKitAnchorPoint.x > 0.05 && IPadArrowPath.appKitAnchorPoint.x < 0.2)
+        #expect(IPadArrowPath.appKitAnchorPoint.y > 0.85 && IPadArrowPath.appKitAnchorPoint.y < 0.98)
+    }
+
+    @Test("Arrow keeps adaptive pointer color matrix while highlight snaps over a control")
+    func arrowColorMatrixRemainsFreePointerWhileSnapped() {
+        var config = PointerConfiguration()
+        config.pointerShapeStyle = .appleMouse
+        config.materialPreset = .liquidGlass
+        let engine = PointerEngine(initialPosition: CGPoint(x: 100, y: 100), timestamp: 0, configuration: config)
+        let target = HitTarget(
+            id: "btn",
+            rect: CGRect(x: 60, y: 84, width: 80, height: 32),
+            cornerRadius: 8,
+            kind: .highlight,
+            slipX: 0.099,
+            slipY: 0.09,
+            maxSlipPoints: 15.0,
+            overlayEffectStyle: .standard
+        )
+        engine.updateHitTarget(target, at: 0.01)
+        var state = engine.step(dt: 1.0 / 120.0, timestamp: 0.02)
+        for i in 1...40 {
+            state = engine.step(dt: 1.0 / 120.0, timestamp: 0.02 + Double(i) * (1.0 / 120.0))
+        }
+        #expect(state.isSnapped)
+        #expect(state.colorMatrix != state.arrowColorMatrix)
+        #expect(abs(state.arrowColorMatrix.m15 - PointerColorMatrix.plasmaLightBackground.m15) < 0.01)
+    }
+
+    @Test("Morph Into Controls hides arrow inside snapped blocks and restores arrow on exit")
+    func morphArrowIntoControlsTogglesArrowOverBlocks() {
+        var config = PointerConfiguration()
+        config.pointerShapeStyle = .appleMouse
+        config.morphArrowIntoControls = true
+        let engine = PointerEngine(initialPosition: CGPoint(x: 100, y: 100), timestamp: 0, configuration: config)
+        let target = HitTarget(
+            id: "card",
+            rect: CGRect(x: 60, y: 80, width: 160, height: 48),
+            cornerRadius: 12,
+            kind: .highlight,
+            slipX: 0.099,
+            slipY: 0.09,
+            maxSlipPoints: 8.0,
+            overlayEffectStyle: .standard
+        )
+        engine.updateHitTarget(target, at: 0.01)
+        var state = engine.step(dt: 1.0 / 120.0, timestamp: 0.02)
+        for i in 1...120 {
+            state = engine.step(dt: 1.0 / 120.0, timestamp: 0.02 + Double(i) / 120.0)
+        }
+        #expect(state.isSnapped)
+        #expect(state.arrowBlend < 0.02)
+        #expect(state.shapeOpacity > 0.98)
+
+        engine.updateHitTarget(nil, at: 1.1)
+        for i in 1...120 {
+            state = engine.step(dt: 1.0 / 120.0, timestamp: 1.1 + Double(i) / 120.0)
+        }
+        #expect(!state.isSnapped)
+        #expect(state.arrowBlend > 0.98)
+    }
+
+    @Test("ElementGeometryResolver handles Tailwind important overrides, var tokens, and multi-line cards")
+    func domCornerRadiusOverridesAndStackedCards() {
+        #expect(ElementGeometryResolver.domCornerRadius(classes: ["rounded-full", "!rounded-xl"], minDim: 50) == 12.0)
+        #expect(ElementGeometryResolver.domCornerRadius(classes: ["rounded-full", "rounded-lg!"], minDim: 50) == 8.0)
+        #expect(ElementGeometryResolver.domCornerRadius(classes: ["rounded-[var(--radius-xl)]"], minDim: 50) == 12.0)
+        #expect(ElementGeometryResolver.domCornerRadius(classes: [], minDim: 50, ancestorTokenClasses: ["[--radius-full:9999px]"]) == nil)
+        let stackedRadius = ElementGeometryResolver.resolveCornerRadius(
+            visualRect: CGRect(x: 0, y: 0, width: 233, height: 50),
+            role: "AXButton",
+            subrole: "",
+            isInsideToolbar: false,
+            isSidebarRow: false,
+            isCircularCloseOrDelete: false,
+            isNotchButton: false,
+            hasStackedContent: true,
+            domRadius: 25.0
+        )
+        #expect(stackedRadius <= 14.0)
+        #expect(stackedRadius >= 10.0)
     }
 }

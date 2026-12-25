@@ -505,6 +505,7 @@ final class AccessibilityHitTester: @unchecked Sendable {
         var candidate: AXUIElement? = leaf
         var chain: [(elem: AXUIElement, role: String, subrole: String)] = []
         var isInsideToolbar = false
+        var isInsideWebContent = false
         var isInsideDesktop = false
 
         let maxChainDepth = isInsideNotificationCenter ? 20 : 16
@@ -514,7 +515,11 @@ final class AccessibilityHitTester: @unchecked Sendable {
             let subrole = Self.stringAttribute(elem, kAXSubroleAttribute) ?? ""
             chain.append((elem, role, subrole))
 
-            if role == "AXToolbar" || role == "AXRadioGroup" || role == "AXSegmentedControl" {
+            if role == "AXWebArea" {
+                isInsideWebContent = true
+                isInsideToolbar = false
+            }
+            if !isInsideWebContent && (role == "AXToolbar" || role == "AXRadioGroup" || role == "AXSegmentedControl") {
                 isInsideToolbar = true
             }
             if subrole == "AXDesktop" {
@@ -1555,6 +1560,7 @@ final class AccessibilityHitTester: @unchecked Sendable {
             && !isInsideToolbar
 
         let domRadius = Self.resolvedDomCornerRadius(for: elem, visualRect: visualRect, parent: directParent)
+        let stackedContent = Self.hasVerticallyStackedContent(elem, containerRect: visualRect)
         let cornerRadius = ElementGeometryResolver.resolveCornerRadius(
             visualRect: visualRect,
             role: role,
@@ -1564,6 +1570,7 @@ final class AccessibilityHitTester: @unchecked Sendable {
             isCircularCloseOrDelete: isCircularCloseOrDeleteButton,
             isNotchButton: isNotchButton,
             isCircularAppControl: isCalculatorKeypadButton,
+            hasStackedContent: stackedContent,
             domRadius: domRadius
         )
         let baseSlipCap: CGFloat = isSidebarRowShape ? 3.5 : (maxDim > 125.0 ? 5.0 : 8.0)
@@ -1695,6 +1702,18 @@ final class AccessibilityHitTester: @unchecked Sendable {
             minDim: minDim,
             ancestorTokenClasses: []
         ) {
+            if direct >= minDim * 0.45 {
+                for child in visibleOrAllChildren(elem).prefix(4) {
+                    guard let cf = frameAttribute(child),
+                          abs(cf.width - visualRect.width) <= 6.0,
+                          abs(cf.height - visualRect.height) <= 6.0 else { continue }
+                    let childClasses = stringArrayAttribute(child, "AXDOMClassList")
+                    if let childRadius = ElementGeometryResolver.domCornerRadius(classes: childClasses, minDim: minDim),
+                       childRadius < minDim * 0.42 {
+                        return childRadius
+                    }
+                }
+            }
             return direct
         }
 
@@ -1737,6 +1756,26 @@ final class AccessibilityHitTester: @unchecked Sendable {
             )
         }
         return nil
+    }
+
+    private static func hasVerticallyStackedContent(_ elem: AXUIElement, containerRect: CGRect) -> Bool {
+        guard containerRect.height >= 40.0, containerRect.width >= 110.0 else { return false }
+        var yCenters: [CGFloat] = []
+        func collect(_ node: AXUIElement, depth: Int) {
+            if depth > 3 || yCenters.count >= 8 { return }
+            for child in visibleOrAllChildren(node).prefix(6) {
+                if let cf = frameAttribute(child),
+                   cf.height >= 8.0,
+                   cf.height <= containerRect.height * 0.65,
+                   cf.width >= 16.0 {
+                    yCenters.append(cf.midY)
+                }
+                collect(child, depth: depth + 1)
+            }
+        }
+        collect(elem, depth: 0)
+        guard let lo = yCenters.min(), let hi = yCenters.max() else { return false }
+        return (hi - lo) >= 10.0
     }
 
     private static func hasInteractiveStylingHint(_ elem: AXUIElement) -> Bool {

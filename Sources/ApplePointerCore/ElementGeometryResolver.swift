@@ -63,11 +63,9 @@ public enum ElementGeometryResolver {
         var cssVarRadius: CGFloat?
 
         for rawClass in classes {
-            let cls = stripMacOSPlatformPrefix(rawClass)
-            // Ignore interactive/state/breakpoint variants (hover:, focus:, dark:, sm:, group-data-[...]:, etc.)
+            let cls = stripImportantModifier(stripMacOSPlatformPrefix(rawClass))
             if cls.contains(":") {
-                // Still inspect explicit CSS custom property tokens like [--radius-token-row:10px]
-                if let varR = parseCSSRadiusVariable(cls, maxR: maxR) {
+                if let varR = parseCSSRadiusVariable(cls, maxR: maxR, allowCapsule: true) {
                     cssVarRadius = varR
                 }
                 continue
@@ -89,10 +87,9 @@ public enum ElementGeometryResolver {
             return cssVarRadius
         }
 
-        // Check ancestor custom radius tokens (e.g. Codex rail wrapper's [--radius-token-row:10px])
         for rawClass in ancestorTokenClasses {
-            let cls = stripMacOSPlatformPrefix(rawClass)
-            if let varR = parseCSSRadiusVariable(cls, maxR: maxR) {
+            let cls = stripImportantModifier(stripMacOSPlatformPrefix(rawClass))
+            if let varR = parseCSSRadiusVariable(cls, maxR: maxR, allowCapsule: false) {
                 return varR
             }
         }
@@ -135,6 +132,7 @@ public enum ElementGeometryResolver {
         isCircularCloseOrDelete: Bool,
         isNotchButton: Bool,
         isCircularAppControl: Bool = false,
+        hasStackedContent: Bool = false,
         domRadius: CGFloat?
     ) -> CGFloat {
         let minDim = max(1.0, min(visualRect.width, visualRect.height))
@@ -142,7 +140,14 @@ public enum ElementGeometryResolver {
         let maxR = minDim * 0.5
 
         if let domRadius {
-            return max(0.0, min(maxR, domRadius))
+            let clamped = max(0.0, min(maxR, domRadius))
+            if hasStackedContent,
+               visualRect.width >= 110.0,
+               visualRect.height >= 40.0,
+               clamped >= minDim * 0.42 {
+                return min(maxR, min(minDim * 0.24, 14.0))
+            }
+            return clamped
         }
 
         // 1. Controls that are genuinely circular or full capsule pills on macOS/iPadOS
@@ -263,6 +268,17 @@ public enum ElementGeometryResolver {
         return current
     }
 
+    private static func stripImportantModifier(_ cls: String) -> String {
+        var s = cls
+        if s.hasPrefix("!") {
+            s.removeFirst()
+        }
+        if s.hasSuffix("!") {
+            s.removeLast()
+        }
+        return s
+    }
+
     private static func parseUniformRoundedClass(_ cls: String, maxR: CGFloat) -> CGFloat? {
         switch cls {
         case "rounded-none":
@@ -273,7 +289,7 @@ public enum ElementGeometryResolver {
             return min(maxR, 24.0)
         case "rounded-2xl":
             return min(maxR, 16.0)
-        case "rounded-xl", "rounded-xl-base":
+        case "rounded-xl", "rounded-xl-base", "rounded-card", "rounded-panel", "rounded-dialog", "rounded-sheet", "rounded-popover", "rounded-bubble":
             return min(maxR, 12.0)
         case "rounded-lg":
             return min(maxR, 8.0)
@@ -283,7 +299,7 @@ public enum ElementGeometryResolver {
             return min(maxR, 4.0)
         case "rounded-xs":
             return min(maxR, 2.0)
-        case "rounded-button-action", "rounded-button", "rounded-control":
+        case "rounded-button-action", "rounded-button", "rounded-control", "rounded-input", "rounded-menu", "rounded-row", "rounded-item", "rounded-surface", "rounded-base":
             return min(maxR, 10.0)
         default:
             return parseArbitraryRoundedValue(cls, prefix: "rounded-[", maxR: maxR)
@@ -307,8 +323,7 @@ public enum ElementGeometryResolver {
         return parseCSSLength(inner, maxR: maxR)
     }
 
-    private static func parseCSSRadiusVariable(_ cls: String, maxR: CGFloat) -> CGFloat? {
-        // Matches Tailwind arbitrary CSS vars like "[--radius-token-row:10px]" or "browser:[--radius-token-row:10px]"
+    private static func parseCSSRadiusVariable(_ cls: String, maxR: CGFloat, allowCapsule: Bool) -> CGFloat? {
         guard let bracketStart = cls.firstIndex(of: "["),
               cls.hasSuffix("]") else {
             return nil
@@ -320,8 +335,16 @@ public enum ElementGeometryResolver {
         }
         let varName = inside[..<colon].lowercased()
         guard varName.contains("radius") else { return nil }
+        if !allowCapsule,
+           (varName.contains("full") || varName.contains("pill") || varName.contains("circle") || varName.contains("avatar")) {
+            return nil
+        }
         let valueStr = String(inside[inside.index(after: colon)...])
-        return parseCSSLength(valueStr, maxR: maxR)
+        guard let resolved = parseCSSLength(valueStr, maxR: maxR) else { return nil }
+        if !allowCapsule && resolved >= maxR * 0.95 {
+            return nil
+        }
+        return resolved
     }
 
     private static func parseCSSLength(_ value: String, maxR: CGFloat) -> CGFloat? {
@@ -337,6 +360,19 @@ public enum ElementGeometryResolver {
         }
         if trimmed.hasSuffix("rem"), let v = Double(trimmed.dropLast(3)), v >= 0 {
             return min(maxR, CGFloat(v * 16.0))
+        }
+        if trimmed.hasPrefix("var("), trimmed.hasSuffix(")") {
+            let inner = String(trimmed.dropFirst(4).dropLast())
+            if inner.contains("none") { return 0.0 }
+            if inner.contains("full") || inner.contains("pill") { return maxR }
+            if inner.contains("3xl") { return min(maxR, 24.0) }
+            if inner.contains("2xl") { return min(maxR, 16.0) }
+            if inner.contains("xl") || inner.contains("card") || inner.contains("panel") { return min(maxR, 12.0) }
+            if inner.contains("row") || inner.contains("control") || inner.contains("button") || inner.contains("input") { return min(maxR, 10.0) }
+            if inner.contains("lg") { return min(maxR, 8.0) }
+            if inner.contains("md") { return min(maxR, 6.0) }
+            if inner.contains("sm") { return min(maxR, 4.0) }
+            if inner.contains("xs") { return min(maxR, 2.0) }
         }
         return nil
     }

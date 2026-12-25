@@ -141,8 +141,8 @@ public struct MolecularRenderState: Equatable, Sendable {
 }
 
 public struct PointerConfiguration: Codable, Equatable, Sendable {
-    public static let dotSizeRange: ClosedRange<CGFloat> = 0.50...2.00
-    public static let mouseSizeRange: ClosedRange<CGFloat> = 1.00...2.00
+    public static let dotSizeRange: ClosedRange<CGFloat> = 0.30...2.00
+    public static let mouseSizeRange: ClosedRange<CGFloat> = 0.40...2.00
     public static let dotIntensityRange: ClosedRange<CGFloat> = 0.50...1.50
     public static let highlightContrastRange: ClosedRange<CGFloat> = 0.50...2.00
     public static let defaultHighlightContrast: CGFloat = 1.00
@@ -172,6 +172,7 @@ public struct PointerConfiguration: Codable, Equatable, Sendable {
     public var dotIntensity: CGFloat
     public var highlightContrast: CGFloat
     public var mouseSizeMultiplier: CGFloat
+    public var morphArrowIntoControls: Bool
     public var magnetismEnabled: Bool
     public var inertiaEnabled: Bool
     public var specularEnabled: Bool
@@ -261,6 +262,7 @@ public struct PointerConfiguration: Codable, Equatable, Sendable {
         dotIntensity: CGFloat = 1.0,
         highlightContrast: CGFloat = PointerConfiguration.defaultHighlightContrast,
         mouseSizeMultiplier: CGFloat = 1.0,
+        morphArrowIntoControls: Bool = false,
         magnetismEnabled: Bool = true,
         inertiaEnabled: Bool = true,
         specularEnabled: Bool = true,
@@ -289,6 +291,7 @@ public struct PointerConfiguration: Codable, Equatable, Sendable {
         self.dotIntensity = Self.clampDotIntensity(dotIntensity)
         self.highlightContrast = Self.clampHighlightContrast(highlightContrast)
         self.mouseSizeMultiplier = Self.clampMouseSize(mouseSizeMultiplier)
+        self.morphArrowIntoControls = morphArrowIntoControls
         self.magnetismEnabled = magnetismEnabled
         self.inertiaEnabled = inertiaEnabled
         self.specularEnabled = specularEnabled
@@ -320,6 +323,7 @@ public struct PointerConfiguration: Codable, Equatable, Sendable {
         case highlightContrast
         case mouseSizeMultiplier
         case pointerSizeMultiplier
+        case morphArrowIntoControls
         case magnetismEnabled
         case inertiaEnabled
         case specularEnabled
@@ -352,6 +356,7 @@ public struct PointerConfiguration: Codable, Equatable, Sendable {
         self.dotIntensity = Self.clampDotIntensity(try c.decodeIfPresent(CGFloat.self, forKey: .dotIntensity) ?? 1.0)
         self.highlightContrast = Self.clampHighlightContrast(try c.decodeIfPresent(CGFloat.self, forKey: .highlightContrast) ?? Self.defaultHighlightContrast)
         self.mouseSizeMultiplier = Self.clampMouseSize(try c.decodeIfPresent(CGFloat.self, forKey: .mouseSizeMultiplier) ?? legacySize)
+        self.morphArrowIntoControls = try c.decodeIfPresent(Bool.self, forKey: .morphArrowIntoControls) ?? false
         self.magnetismEnabled = try c.decodeIfPresent(Bool.self, forKey: .magnetismEnabled) ?? true
         self.inertiaEnabled = try c.decodeIfPresent(Bool.self, forKey: .inertiaEnabled) ?? true
         self.specularEnabled = try c.decodeIfPresent(Bool.self, forKey: .specularEnabled) ?? true
@@ -389,6 +394,7 @@ public struct PointerConfiguration: Codable, Equatable, Sendable {
         try c.encode(dotIntensity, forKey: .dotIntensity)
         try c.encode(highlightContrast, forKey: .highlightContrast)
         try c.encode(mouseSizeMultiplier, forKey: .mouseSizeMultiplier)
+        try c.encode(morphArrowIntoControls, forKey: .morphArrowIntoControls)
         try c.encode(magnetismEnabled, forKey: .magnetismEnabled)
         try c.encode(inertiaEnabled, forKey: .inertiaEnabled)
         try c.encode(specularEnabled, forKey: .specularEnabled)
@@ -776,6 +782,7 @@ public struct PointerRenderState: Equatable, Sendable {
     public let opacity: CGFloat
     public let blurRadius: CGFloat
     public let colorMatrix: PointerColorMatrix
+    public let arrowColorMatrix: PointerColorMatrix
     public let isDarkBackground: Bool
     public let lumaMix: CGFloat
     public let pointerShapeStyle: PointerShapeStyle
@@ -822,6 +829,7 @@ public struct PointerRenderState: Equatable, Sendable {
         opacity: CGFloat,
         blurRadius: CGFloat,
         colorMatrix: PointerColorMatrix,
+        arrowColorMatrix: PointerColorMatrix? = nil,
         isDarkBackground: Bool,
         lumaMix: CGFloat = 0.0,
         pointerShapeStyle: PointerShapeStyle = .appleMouse,
@@ -867,6 +875,7 @@ public struct PointerRenderState: Equatable, Sendable {
         self.opacity = opacity
         self.blurRadius = blurRadius
         self.colorMatrix = colorMatrix
+        self.arrowColorMatrix = arrowColorMatrix ?? colorMatrix
         self.isDarkBackground = isDarkBackground
         self.lumaMix = lumaMix
         self.pointerShapeStyle = pointerShapeStyle
